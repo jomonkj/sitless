@@ -366,6 +366,20 @@ impl State {
         }
     }
 
+    /// When the sitting countdown reaches zero, or `None` outside it. The
+    /// shell logs each break start against this, for the timer-accuracy
+    /// measurement.
+    pub fn break_due(&self) -> Option<Mono> {
+        match self.phase {
+            Phase::Sitting { break_due, .. } => Some(break_due),
+            Phase::OnBreak { .. }
+            | Phase::Paused { .. }
+            | Phase::Away { .. }
+            | Phase::Quiet
+            | Phase::NotStarted => None,
+        }
+    }
+
     /// The break is due but waits for a meeting app or a full-screen app
     /// to leave the front.
     pub fn waiting_for_app(&self, now: Mono) -> bool {

@@ -97,3 +97,17 @@ fn break_ends_taken_at_zero_and_sitting_restarts() {
     assert_eq!(state.break_seconds_left(clock.now()), None);
     assert_eq!(state.minutes_to_break(clock.now()), Some(30));
 }
+
+#[test]
+fn break_due_is_the_end_of_the_sitting_countdown_and_none_on_a_break() {
+    let clock = FakeClock::new();
+    let start = clock.now();
+    let state = State::new(Config::default(), start);
+    assert_eq!(state.break_due(), Some(start + secs(30 * MIN)));
+    clock.advance(secs(30 * MIN));
+    let (state, _) = step(&state, &Event::Tick, clock.now());
+    assert_eq!(state.break_due(), None);
+    clock.advance(secs(2 * MIN));
+    let (state, _) = step(&state, &Event::Tick, clock.now());
+    assert_eq!(state.break_due(), Some(clock.now() + secs(30 * MIN)));
+}

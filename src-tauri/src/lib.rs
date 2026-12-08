@@ -5,6 +5,7 @@
 //! `UserAction`s, and applies the effects. All scheduling happens here in
 //! Rust; the webview only draws the view state it is sent.
 
+mod break_log;
 mod checkin;
 pub mod config_file;
 mod first_run;
@@ -91,6 +92,8 @@ struct Engine {
     meeting_apps: Vec<String>,
     /// The exercise list (`exercises.list`); the engine's indices point here.
     exercises: Vec<ExerciseSetting>,
+    /// When the current countdown is due, for the break-start log line.
+    break_log: break_log::BreakLog,
 }
 
 impl Engine {
@@ -111,6 +114,7 @@ impl Engine {
             last_view: None,
             meeting_apps: settings.meetings.apps.clone(),
             exercises: settings.exercises.list.clone(),
+            break_log: break_log::BreakLog::default(),
         }
     }
 
@@ -127,6 +131,30 @@ impl Engine {
     /// One reading of both clocks, shared by everything one step does.
     fn now(&self) -> Now {
         Now::new(self.clock.now(), wall_now())
+    }
+
+    /// Step the engine and log each break start against its due time
+    /// (`scripts/measure/timer.sh` reads these lines).
+    fn handle_and_log(&mut self, event: Event, now: Now) -> Vec<Effect> {
+        let scheduled = event != Event::User(UserAction::TakeBreakNow);
+        let effects = self.handle(event, now);
+        if effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. }))
+        {
+            let now = jiff::ZonedDateTime::now();
+            let line = self
+                .break_log
+                .break_started(scheduled, now.timestamp().as_millisecond());
+            eprintln!("sitless: {} {line}", now.strftime("%Y-%m-%d %H:%M:%S"));
+        }
+        self.break_log.follow(
+            self.state.break_due(),
+            self.state.waiting_for_app(now.mono),
+            now.mono,
+            jiff::Timestamp::now().as_millisecond(),
+        );
+        effects
     }
 
     fn handle(&mut self, event: Event, now: Now) -> Vec<Effect> {
@@ -666,7 +694,7 @@ fn dispatch_all(app: &AppHandle, now: Now, events: impl IntoIterator<Item = Even
         let mut effects = Vec::new();
         for event in events {
             let was_stopped = engine.state.is_stopped();
-            effects.extend(engine.handle(event, now));
+            effects.extend(engine.handle_and_log(event, now));
             if matches!(
                 event,
                 Event::Sleep | Event::Wake | Event::Lock | Event::Unlock
