@@ -30,6 +30,17 @@ pub struct Config {
     pub snooze: Duration,
     /// How long **Pause** stops reminders.
     pub pause: Duration,
+    /// A longer break after some short ones; `None` turns long breaks off.
+    pub long_break: Option<LongBreak>,
+}
+
+/// Long-break settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LongBreak {
+    /// Completed short breaks before a long one.
+    pub after: u32,
+    /// How long each long break lasts.
+    pub duration: Duration,
 }
 
 impl Default for Config {
@@ -41,6 +52,7 @@ impl Default for Config {
             warning: Some(Duration::from_secs(60)),
             snooze: Duration::from_secs(5 * 60),
             pause: Duration::from_secs(60 * 60),
+            long_break: None,
         }
     }
 }
@@ -93,10 +105,12 @@ pub enum Sound {
     BreakEnd,
 }
 
-/// Kind of break. Only short breaks exist so far.
+/// Kind of break.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BreakKind {
     Short,
+    /// The walking break after `LongBreak::after` completed short breaks.
+    Long,
 }
 
 /// Work the shell must do after a step.
@@ -204,6 +218,38 @@ impl State {
     /// Short breaks taken since the last long break. Idle resets do not count.
     pub fn breaks_since_long_break(&self) -> u32 {
         self.breaks_since_long_break
+    }
+
+    /// The schedule in use.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Kind of the break in progress, or `None` outside a break.
+    pub fn current_break_kind(&self) -> Option<BreakKind> {
+        match self.phase {
+            Phase::OnBreak { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// Kind of the next break that is not already running.
+    pub fn next_break_kind(&self) -> BreakKind {
+        match self.config.long_break {
+            Some(long) if self.breaks_since_long_break >= long.after => BreakKind::Long,
+            _ => BreakKind::Short,
+        }
+    }
+
+    /// Short breaks still to take before the long break: `Some(0)` when the
+    /// next break is long, `None` when long breaks are off. During a long
+    /// break this counts from after it.
+    pub fn breaks_until_long(&self) -> Option<u32> {
+        let long = self.config.long_break?;
+        if self.current_break_kind() == Some(BreakKind::Long) {
+            return Some(long.after);
+        }
+        Some(long.after.saturating_sub(self.breaks_since_long_break))
     }
 
     /// Whole minutes (rounded up) until the next break, or `None` during a
@@ -505,8 +551,11 @@ fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
     if state.warned() {
         effects.push(Effect::HideWarning);
     }
-    let kind = BreakKind::Short;
-    let duration = state.config.short_break;
+    let kind = state.next_break_kind();
+    let duration = match (kind, state.config.long_break) {
+        (BreakKind::Long, Some(long)) => long.duration,
+        _ => state.config.short_break,
+    };
     let exercise = state.next_exercise;
     let mut next = *state;
     next.phase = Phase::OnBreak {
@@ -530,12 +579,17 @@ fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>)
     next.phase = sitting_from(&state.config, now);
     // A snoozed break comes back as the same break; any other end starts a new one.
     next.snooze_used = outcome == Outcome::Snoozed;
-    // A snoozed break keeps its exercise; a taken or skipped one moves on.
-    if outcome != Outcome::Snoozed {
+    let kind = state.current_break_kind();
+    // A snoozed break keeps its exercise; a taken or skipped short one moves
+    // on. A long break is a walk, so the exercise waits for the next short one.
+    if outcome != Outcome::Snoozed && kind != Some(BreakKind::Long) {
         next.next_exercise = (state.next_exercise + 1) % BUILTIN_EXERCISES.len();
     }
     if outcome == Outcome::Taken {
-        next.breaks_since_long_break += 1;
+        next.breaks_since_long_break = match kind {
+            Some(BreakKind::Long) => 0,
+            _ => state.breaks_since_long_break.saturating_add(1),
+        };
         next.breaks_taken_today += 1;
     }
     (next, vec![Effect::EndBreak { outcome }])
