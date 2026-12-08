@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { Exercise } from "./exercises";
 
 /** Same names as the keys in config.toml. Times are minutes. */
 export interface Settings {
@@ -8,6 +9,10 @@ export interface Settings {
     sitting_time: number;
     break_time: number;
     idle_time: number;
+  };
+  exercises: {
+    /** Built-in ones (maybe edited) and the user's own, in break order. */
+    list: Exercise[];
   };
   meetings: {
     /** No break while a video, slide show or game fills the screen. */

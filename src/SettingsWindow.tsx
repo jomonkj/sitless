@@ -15,11 +15,22 @@ import {
   stepValue,
   useSettings,
 } from "./settings";
+import {
+  type Exercise,
+  type ExerciseDraft,
+  MAX_EXERCISE_NAME,
+  MAX_EXERCISE_TEXT,
+  MAX_STEPS,
+  countLine,
+  saveExercise,
+  toggleExercise,
+} from "./exercises";
 
-type Tab = "breaks" | "meetings" | "general" | "data";
+type Tab = "breaks" | "exercises" | "meetings" | "general" | "data";
 
 const TABS: [Tab, string][] = [
   ["breaks", "Breaks"],
+  ["exercises", "Exercises"],
   ["meetings", "Meetings"],
   ["general", "General"],
   ["data", "Data and config"],
@@ -127,6 +138,234 @@ function BreaksSection({ s, update }: { s: Settings; update: (s: Settings) => vo
         onChange={set("idle_time")}
       />
     </>
+  );
+}
+
+type Field = "name" | "why" | "steps";
+
+/** Edit form for one exercise; adding your own uses it too. */
+function ExerciseForm(props: {
+  start: ExerciseDraft;
+  adding: boolean;
+  onSave: (draft: ExerciseDraft) => { error: string; field: Field } | null;
+  onCancel: () => void;
+}) {
+  const { start, adding, onSave, onCancel } = props;
+  const [draft, setDraft] = useState<ExerciseDraft>(() => ({
+    ...start,
+    steps: start.steps.length > 0 ? start.steps : [""],
+  }));
+  const [problem, setProblem] = useState<{ error: string; field: Field } | null>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const id = adding ? "new-exercise" : "edit-exercise";
+
+  useEffect(() => nameInput.current?.focus(), []);
+
+  const set = (patch: Partial<ExerciseDraft>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setProblem(null);
+  };
+  const setStep = (i: number, text: string) =>
+    set({ steps: draft.steps.map((s, j) => (j === i ? text : s)) });
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setProblem(onSave(draft));
+  };
+  const errorFor = (field: Field) =>
+    problem?.field === field ? (
+      <div id={`${id}-${field}-error`} className="field-error" role="alert">
+        {problem.error}
+      </div>
+    ) : null;
+  const describedBy = (field: Field) => (problem?.field === field ? `${id}-${field}-error` : undefined);
+
+  return (
+    <form
+      className="exercise-form"
+      aria-label={adding ? "Add your own exercise" : `Edit ${start.name}`}
+      onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onCancel();
+      }}
+    >
+      <label className="field">
+        <span className="row-label">Name</span>
+        <input
+          ref={nameInput}
+          value={draft.name}
+          maxLength={MAX_EXERCISE_NAME * 2}
+          autoComplete="off"
+          aria-invalid={problem?.field === "name"}
+          aria-describedby={describedBy("name")}
+          onChange={(e) => set({ name: e.target.value })}
+        />
+      </label>
+      {errorFor("name")}
+      <label className="field">
+        <span className="row-label">Why it helps</span>
+        <span className="row-help">One short sentence, shown under the name.</span>
+        <input
+          value={draft.why}
+          maxLength={MAX_EXERCISE_TEXT * 2}
+          autoComplete="off"
+          aria-invalid={problem?.field === "why"}
+          aria-describedby={describedBy("why")}
+          onChange={(e) => set({ why: e.target.value })}
+        />
+      </label>
+      {errorFor("why")}
+      <fieldset className="field" aria-describedby={describedBy("steps")}>
+        <legend className="row-label">Steps</legend>
+        <span className="row-help">Up to {MAX_STEPS}, in order.</span>
+        <ol className="steps">
+          {draft.steps.map((step, i) => (
+            <li key={i}>
+              <span className="step-num num" aria-hidden="true">
+                {i + 1}.
+              </span>
+              <input
+                value={step}
+                maxLength={MAX_EXERCISE_TEXT * 2}
+                autoComplete="off"
+                aria-label={`Step ${i + 1}`}
+                aria-invalid={problem?.field === "steps"}
+                onChange={(e) => setStep(i, e.target.value)}
+              />
+              {draft.steps.length > 1 && (
+                <button
+                  type="button"
+                  className="remove-step"
+                  aria-label={`Remove step ${i + 1}`}
+                  onClick={() => set({ steps: draft.steps.filter((_, j) => j !== i) })}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                  </svg>
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+        {draft.steps.length < MAX_STEPS && (
+          <button
+            type="button"
+            className="chip-add"
+            onClick={(e) => {
+              const form = e.currentTarget.form;
+              set({ steps: [...draft.steps, ""] });
+              window.setTimeout(() => {
+                const inputs = form?.querySelectorAll<HTMLInputElement>(".steps input");
+                inputs?.[inputs.length - 1]?.focus();
+              }, 0);
+            }}
+          >
+            + Add step
+          </button>
+        )}
+      </fieldset>
+      {errorFor("steps")}
+      <div className="buttons">
+        <button type="submit" className="primary-small">
+          {adding ? "Add exercise" : "Save"}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const BLANK: ExerciseDraft = { name: "", why: "", steps: [] };
+
+function ExercisesSection(props: {
+  s: Settings;
+  update: (s: Settings) => void;
+  toast: (msg: string) => void;
+}) {
+  const { s, update, toast } = props;
+  const list = s.exercises.list;
+  /** The exercise being edited: its index, "new", or none. */
+  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const section = useRef<HTMLDivElement>(null);
+  const setList = (next: Exercise[]) => update({ ...s, exercises: { ...s.exercises, list: next } });
+
+  const close = () => {
+    const opener = editing === "new" ? "[data-add]" : `[data-edit="${editing}"]`;
+    setEditing(null);
+    // Back to the button that opened the form, for keyboard users. The
+    // form replaced it, so find it again once it is back.
+    window.setTimeout(() => section.current?.querySelector<HTMLElement>(opener)?.focus(), 0);
+  };
+  const save = (draft: ExerciseDraft) => {
+    const result = saveExercise(list, draft, editing === "new" ? null : editing);
+    if ("error" in result) return result;
+    setList(result.list);
+    close();
+    return null;
+  };
+  const toggle = (i: number) => {
+    const result = toggleExercise(list, i);
+    if ("error" in result) toast(result.error);
+    else setList(result.list);
+  };
+
+  return (
+    <div ref={section}>
+      <div className="exercises-head">
+        <div className="row-help" aria-live="polite">
+          {countLine(list)}
+        </div>
+        {editing !== "new" && (
+          <button type="button" className="secondary" data-add onClick={() => setEditing("new")}>
+            + Add your own
+          </button>
+        )}
+      </div>
+      {editing === "new" && (
+        <div className="exercise-edit">
+          <ExerciseForm start={BLANK} adding onSave={save} onCancel={close} />
+        </div>
+      )}
+      <ul className="exercise-list" aria-label="Exercises">
+        {list.map((ex, i) => (
+          <li key={`${i}-${ex.name}`} className="exercise-row">
+            {editing === i ? (
+              <ExerciseForm start={ex} adding={false} onSave={save} onCancel={close} />
+            ) : (
+              <div className="row">
+                <div className="row-text">
+                  <div className="row-label">{ex.name}</div>
+                  {ex.why && <div className="row-help ellipsis">{ex.why}</div>}
+                </div>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="text-link"
+                    aria-label={`Edit ${ex.name}`}
+                    data-edit={i}
+                    onClick={() => setEditing(i)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="switch"
+                    aria-checked={ex.on}
+                    aria-label={`Use ${ex.name}`}
+                    onClick={() => toggle(i)}
+                  >
+                    <span className="knob" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -383,7 +622,10 @@ export default function SettingsWindow() {
             </div>
           )}
           {view && tab === "breaks" && <BreaksSection s={view.settings} update={update} />}
-          {view && tab === "meetings" && <MeetingsSection s={view.settings} update={update} />}
+          {view && tab === "exercises" && (
+            <ExercisesSection s={view.settings} update={update} toast={toast} />
+          )}
+          {view && tab === "meetings" &&<MeetingsSection s={view.settings} update={update} />}
           {view && tab === "general" && <GeneralSection s={view.settings} update={update} />}
           {view && tab === "data" && <DataSection view={view} onImported={setView} toast={toast} />}
         </main>
