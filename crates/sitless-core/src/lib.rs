@@ -64,7 +64,9 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    Sitting { break_due: Mono },
+    Sitting {
+        break_due: Mono,
+    },
     OnBreak {
         kind: BreakKind,
         ends: Mono,
