@@ -42,6 +42,7 @@ fn exercises_of_first_breaks(n: usize) -> Vec<usize> {
     let config = Config {
         sitting: Duration::from_secs(60),
         short_break: Duration::from_secs(10),
+        ..Config::default()
     };
     let clock = FakeClock::new();
     let mut state = State::new(config, clock.now());
