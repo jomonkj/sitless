@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -61,3 +61,35 @@ jobs:
 
       - name: Engine coverage
         run: cargo llvm-cov -p sitless-core --fail-under-lines 90
+
+  smoke:
+    # The whole app under WebDriver: it starts and the pause screen opens.
+    # macOS has no WKWebView driver, so this runs on Linux only.
+    name: smoke (ubuntu, WebDriver)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+            webkit2gtk-driver xvfb
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build the app (debug, no installers)
+        run: |
+          bun install --frozen-lockfile
+          bun tauri build --debug --no-bundle
+
+      - name: Smoke test
+        run: xvfb-run -a bun e2e/smoke.ts target/debug/sitless
