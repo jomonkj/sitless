@@ -153,6 +153,14 @@ fn a_snoozed_long_break_comes_back_long() {
 }
 
 #[test]
+fn a_long_break_shows_the_walking_break_and_a_short_one_its_exercise() {
+    use sitless_core::{BUILTIN_EXERCISES, exercise_for};
+    assert_eq!(exercise_for(BreakKind::Long, 3).name, "Walking break");
+    assert_eq!(exercise_for(BreakKind::Short, 3), &BUILTIN_EXERCISES[3]);
+    assert_eq!(exercise_for(BreakKind::Short, 99), &BUILTIN_EXERCISES[0]);
+}
+
+#[test]
 fn turning_long_breaks_off_keeps_every_break_short() {
     let clock = FakeClock::new();
     let mut state = State::new(config(1), clock.now());

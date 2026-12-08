@@ -16,7 +16,7 @@ use std::time::Duration;
 
 pub use active_hours::{ActiveHours, DAY_MINUTES};
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
-pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
+pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE, WALKING_BREAK, exercise_for};
 pub use platform::{FakePlatform, Platform, SystemEvent, tick_events};
 
 /// Schedule settings.
