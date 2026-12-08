@@ -53,10 +53,12 @@ fn parent(path: &Path) -> &Path {
     }
 }
 
-fn file_name(path: &Path) -> String {
+/// The last part of `path`, such as `data.json`, for messages and
+/// names of files kept next to it.
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| FILE_NAME.to_string())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// Temp files are `.<name>.<random>.tmp`, so a crash leftover is easy to

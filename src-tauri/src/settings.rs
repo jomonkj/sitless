@@ -60,7 +60,7 @@ pub fn open_file(path: PathBuf) -> ConfigFile {
     let file = ConfigFile::open(path);
     match file.error() {
         Some(e) => eprintln!(
-            "sitless: {} not used, defaults instead: {e}",
+            "sitless: {} not used, last good settings instead: {e}",
             file.path().display()
         ),
         None => eprintln!("sitless: settings in {}", file.path().display()),

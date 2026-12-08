@@ -254,3 +254,76 @@ fn a_settings_save_keeps_the_users_own_exercises_and_their_comments() {
     let names: Vec<(&str, bool)> = list.iter().map(|e| (e.name.as_str(), e.on)).collect();
     assert_eq!(names, [("Pelvic tilt", true), ("Knee hug", false)]);
 }
+
+#[test]
+fn a_bad_file_at_start_keeps_the_last_good_settings_from_before_the_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "[breaks]\nsitting_time = 45\n").unwrap();
+    drop(ConfigFile::open(path.clone()));
+
+    // Edited while Sitless was not running, then Sitless starts again.
+    let bad = "[breaks]\nsitting_time = 45\nbreak_time = 99\n";
+    fs::write(&path, bad).unwrap();
+    let file = ConfigFile::open(path.clone());
+    assert_eq!(*file.settings(), with_sitting(45));
+    assert_eq!(file.error().and_then(|e| e.line), Some(3));
+    assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+
+    // And again: the last good settings are still there.
+    let file = ConfigFile::open(path);
+    assert_eq!(*file.settings(), with_sitting(45));
+}
+
+#[test]
+fn the_last_good_settings_follow_hand_edits_and_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut file = ConfigFile::open(path.clone());
+    fs::write(&path, "breaks.sitting_time = 60\n").unwrap();
+    assert_eq!(file.reload(), Reload::Changed(with_sitting(60)));
+    fs::write(&path, "breaks.sitting_time = oops\n").unwrap();
+    assert!(matches!(file.reload(), Reload::Rejected(_)));
+    drop(file);
+    assert_eq!(*ConfigFile::open(path.clone()).settings(), with_sitting(60));
+
+    fs::write(&path, "").unwrap();
+    let mut file = ConfigFile::open(path.clone());
+    file.save(with_sitting(20)).unwrap();
+    fs::write(&path, "[breaks\n").unwrap();
+    drop(file);
+    assert_eq!(*ConfigFile::open(path).settings(), with_sitting(20));
+}
+
+#[test]
+fn save_never_rewrites_a_file_with_an_error_and_names_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut file = ConfigFile::open(path.clone());
+    let bad = "# my notes\n[breaks]\nsitting_time = = 45\n";
+    fs::write(&path, bad).unwrap();
+    assert!(matches!(file.reload(), Reload::Rejected(_)));
+
+    let err = file.save(with_sitting(50)).unwrap_err();
+    assert!(err.contains("line 3"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+    assert_eq!(*file.settings(), Settings::default());
+    assert_eq!(file.error().and_then(|e| e.line), Some(3));
+
+    // An import is a save too.
+    let good = dir.path().join("good.toml");
+    fs::write(&good, "[breaks]\nsitting_time = 70\n").unwrap();
+    assert!(file.import(&good).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+}
+
+#[test]
+fn save_refuses_a_bad_file_seen_only_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let bad = "[breaks]\nsitting_time = 7\n";
+    fs::write(&path, bad).unwrap();
+    let mut file = ConfigFile::open(path.clone());
+    assert!(file.save(with_sitting(50)).unwrap_err().contains("line 2"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+}
