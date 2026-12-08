@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use block2::RcBlock;
+use objc2::runtime::NSObjectProtocol;
 use objc2_app_kit::{
     NSApplication, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
@@ -257,16 +258,33 @@ fn hid_idle_time() -> Option<Duration> {
     }
 }
 
-/// Make Sitless the active app, so a window it opens (first run,
-/// Settings, History, the check-in, the pause screen) comes to the front.
-/// A tray app (Accessory policy) is otherwise not activated by focusing
-/// its window.
-pub fn activate_app(app: &tauri::AppHandle) {
-    let _ = app.run_on_main_thread(|| {
-        if let Some(mtm) = objc2::MainThreadMarker::new() {
-            #[allow(deprecated)] // `activate` needs macOS 14; this works on 11 and later.
-            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+/// Bring `window` in front of other apps' windows and make Sitless the
+/// active app, so the window gets the keyboard. A tray app (Accessory
+/// policy) is not activated just by focusing its window.
+pub fn bring_to_front(window: &tauri::WebviewWindow) {
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    let ptr = ptr as usize;
+    let keep = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        // `activate` (macOS 14 and later) is the one current macOS honours.
+        if app.respondsToSelector(objc2::sel!(activate)) {
+            app.activate();
+        } else {
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
         }
+        // SAFETY: `ptr` is the NSWindow of `keep`, which is still open; we
+        // are on the main thread.
+        let ns: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        ns.makeKeyAndOrderFront(None);
+        ns.orderFrontRegardless();
+        drop(keep);
     });
 }
 

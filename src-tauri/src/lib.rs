@@ -267,7 +267,7 @@ pub(crate) fn open_or_focus(
     if let Some(window) = app.get_webview_window(label) {
         window.unminimize()?;
         window.show()?;
-        bring_to_front(app, &window)?;
+        bring_to_front(&window)?;
         return Ok(None);
     }
     let builder = WebviewWindowBuilder::new(
@@ -281,19 +281,18 @@ pub(crate) fn open_or_focus(
     .center()
     .focused(true);
     let window = configure(builder).build()?;
-    bring_to_front(app, &window)?;
+    bring_to_front(&window)?;
     Ok(Some(window))
 }
 
 /// Focus `window` in front of other apps' windows. A tray app (macOS
 /// Accessory policy) is not the active app, so focusing its window alone
 /// can leave it behind the app the user is in.
-fn bring_to_front(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
+    window.set_focus()?;
     #[cfg(target_os = "macos")]
-    platform::activate_app(app);
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-    window.set_focus()
+    platform::bring_to_front(window);
+    Ok(())
 }
 
 /// Where `data.json` and `config.toml` live: the app data folder, or in a
@@ -533,7 +532,7 @@ fn open_pause_windows(app: &AppHandle, layout: Layout) -> tauri::Result<()> {
         }
     }
     match main_window {
-        Some(w) => bring_to_front(app, &w),
+        Some(w) => bring_to_front(&w),
         None => Ok(()),
     }
 }

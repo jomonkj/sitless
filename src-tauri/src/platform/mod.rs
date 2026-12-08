@@ -12,7 +12,7 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
-pub use macos::{activate_app, cover_menu_bar_and_dock};
+pub use macos::{bring_to_front, cover_menu_bar_and_dock};
 
 /// Adapter for any other OS: no idle time, no events, no front app.
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
