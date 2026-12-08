@@ -30,6 +30,8 @@ pub struct Config {
     pub snooze: Duration,
     /// How long **Pause** stops reminders.
     pub pause: Duration,
+    /// A full-screen app in front holds a due break, like a meeting app.
+    pub wait_fullscreen: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             warning: Some(Duration::from_secs(60)),
             snooze: Duration::from_secs(5 * 60),
             pause: Duration::from_secs(60 * 60),
+            wait_fullscreen: true,
         }
     }
 }
@@ -67,6 +70,9 @@ pub enum Event {
     ConfigChanged(Config),
     /// The user pressed a button, a tray item or a shortcut.
     User(UserAction),
+    /// What is in front now: an app from the meeting list, and whether
+    /// the front app fills a screen. The shell sends it before each `Tick`.
+    FrontApp { meeting: bool, fullscreen: bool },
 }
 
 /// Things the user can ask for.
@@ -167,6 +173,10 @@ pub struct State {
     /// Local day of the last step that carried wall time.
     today: Option<i64>,
     breaks_taken_today: u32,
+    /// The front app is on the meeting list.
+    meeting_in_front: bool,
+    /// The front app fills a screen.
+    fullscreen_in_front: bool,
 }
 
 impl State {
@@ -179,6 +189,8 @@ impl State {
             breaks_since_long_break: 0,
             today: None,
             breaks_taken_today: 0,
+            meeting_in_front: false,
+            fullscreen_in_front: false,
         }
     }
 
@@ -221,6 +233,18 @@ impl State {
             Phase::Away { .. } => Some(ceil_secs(self.config.sitting)),
             Phase::OnBreak { .. } | Phase::Paused { .. } => None,
         }
+    }
+
+    /// The break is due but waits for a meeting app or a full-screen app
+    /// to leave the front.
+    pub fn waiting_for_app(&self, now: Mono) -> bool {
+        matches!(self.phase, Phase::Sitting { break_due, .. } if now >= break_due) && self.holding()
+    }
+
+    /// A meeting app, or a full-screen app with the switch on, is in front:
+    /// no scheduled break or warning may start.
+    fn holding(&self) -> bool {
+        self.meeting_in_front || (self.fullscreen_in_front && self.config.wait_fullscreen)
     }
 
     /// True while sleep or lock has stopped the countdown.
@@ -297,6 +321,37 @@ pub fn step(state: &State, event: &Event, now: impl Into<Now>) -> (State, Vec<Ef
         Event::Unlock => come_back(state, Reason::Lock, now),
         Event::ConfigChanged(config) => config_changed(state, *config, now),
         Event::User(action) => user(state, *action, now),
+        Event::FrontApp {
+            meeting,
+            fullscreen,
+        } => front_app(state, *meeting, *fullscreen),
+    }
+}
+
+/// A new front app. While it holds breaks, a warning that is up hides; it
+/// shows again if the app leaves before the break is due.
+fn front_app(state: &State, meeting: bool, fullscreen: bool) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.meeting_in_front = meeting;
+    next.fullscreen_in_front = fullscreen;
+    let effects = hide_warning_if_holding(&mut next);
+    (next, effects)
+}
+
+/// Takes the warning down while breaks are held.
+fn hide_warning_if_holding(state: &mut State) -> Vec<Effect> {
+    match state.phase {
+        Phase::Sitting {
+            break_due,
+            warned: true,
+        } if state.holding() => {
+            state.phase = Phase::Sitting {
+                break_due,
+                warned: false,
+            };
+            vec![Effect::HideWarning]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -467,11 +522,13 @@ fn config_changed(state: &State, config: Config, now: Mono) -> (State, Vec<Effec
             warned: still_warned,
         };
     }
+    effects.extend(hide_warning_if_holding(&mut next));
     (next, effects)
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
     match state.phase {
+        Phase::Sitting { .. } if state.holding() => (*state, Vec::new()),
         Phase::Sitting { break_due, .. } if now >= break_due => begin_break(state, now),
         Phase::Paused { until } if now >= until => restart_sitting(state, now),
         Phase::Sitting {
