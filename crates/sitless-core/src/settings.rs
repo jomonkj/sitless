@@ -535,12 +535,8 @@ impl Settings {
             .collect();
         check_apps("", &names, None)?;
         let nowhere = ExerciseSpans::default();
-        let exercises: Vec<(&ExerciseSetting, &ExerciseSpans)> = self
-            .exercises
-            .list
-            .iter()
-            .map(|e| (e, &nowhere))
-            .collect();
+        let exercises: Vec<(&ExerciseSetting, &ExerciseSpans)> =
+            self.exercises.list.iter().map(|e| (e, &nowhere)).collect();
         check_exercises("", &exercises, None)?;
         let k = &self.sound_and_keys;
         check("volume", VOLUME, k.volume.into(), None)?;
@@ -764,7 +760,10 @@ fn check_exercises(
         if ex.steps.is_empty() || ex.steps.len() > MAX_STEPS {
             return err(
                 &at.steps,
-                format!("{name} needs 1 to {MAX_STEPS} steps, not {}", ex.steps.len()),
+                format!(
+                    "{name} needs 1 to {MAX_STEPS} steps, not {}",
+                    ex.steps.len()
+                ),
             );
         }
         for (j, step) in ex.steps.iter().enumerate() {
@@ -837,7 +836,12 @@ impl RawExercise {
             name: Some(self.name.span()),
             why: self.why.as_ref().map(Spanned::span),
             steps: Some(self.steps.span()),
-            step: self.steps.get_ref().iter().map(|s| Some(s.span())).collect(),
+            step: self
+                .steps
+                .get_ref()
+                .iter()
+                .map(|s| Some(s.span()))
+                .collect(),
         };
         let exercise = ExerciseSetting {
             name: self.name.into_inner().trim().to_string(),
@@ -1359,7 +1363,10 @@ fn same_item(a: &toml_edit::Item, b: &toml_edit::Item) -> bool {
     if let (Some(a), Some(b)) = (a.as_array_of_tables(), b.as_array_of_tables()) {
         return a.len() == b.len()
             && a.iter().zip(b.iter()).all(|(a, b)| {
-                same_item(&toml_edit::Item::Table(a.clone()), &toml_edit::Item::Table(b.clone()))
+                same_item(
+                    &toml_edit::Item::Table(a.clone()),
+                    &toml_edit::Item::Table(b.clone()),
+                )
             });
     }
     match (a.as_table_like(), b.as_table_like()) {

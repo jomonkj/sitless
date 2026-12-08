@@ -39,7 +39,10 @@ fn an_added_and_a_turned_off_exercise_survive_a_save_and_load() {
     s.exercises.list[1].name = "Back bend".into();
     s.exercises.list.push(physio());
     let text = encode(&s);
-    assert!(text.contains("[[exercises.list]]\nname = \"Pelvic tilt\"\n"), "{text}");
+    assert!(
+        text.contains("[[exercises.list]]\nname = \"Pelvic tilt\"\n"),
+        "{text}"
+    );
     assert!(text.contains("on = false\n"), "{text}");
     assert_eq!(parse(&text), Ok(s));
 }
@@ -69,7 +72,8 @@ fn every_exercise_off_is_refused_with_its_line() {
 
 #[test]
 fn six_steps_are_refused_with_the_line_of_the_exercise() {
-    let src = "[[exercises.list]]\nname = \"Long\"\nsteps = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]\n";
+    let src =
+        "[[exercises.list]]\nname = \"Long\"\nsteps = [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]\n";
     let e = parse(src).unwrap_err();
     assert_eq!(e.message, "Long needs 1 to 5 steps, not 6");
     assert_eq!(e.line, Some(3));
@@ -78,7 +82,8 @@ fn six_steps_are_refused_with_the_line_of_the_exercise() {
 #[test]
 fn exercise_text_limits() {
     let one = |name: &str, why: &str, steps: &str| {
-        let src = format!("[[exercises.list]]\nname = {name:?}\nwhy = {why:?}\nsteps = [{steps}]\n");
+        let src =
+            format!("[[exercises.list]]\nname = {name:?}\nwhy = {why:?}\nsteps = [{steps}]\n");
         parse(&src).map(|_| ()).map_err(|e| (e.line, e.message))
     };
     assert_eq!(one("Ok", "", "\"a\""), Ok(()));
@@ -106,10 +111,7 @@ fn exercise_text_limits() {
     );
     assert_eq!(
         one("Ok", "", &format!("{:?}", "z".repeat(201))),
-        Err((
-            Some(4),
-            "a step of Ok is longer than 200 characters".into()
-        ))
+        Err((Some(4), "a step of Ok is longer than 200 characters".into()))
     );
     assert_eq!(
         one("Ok", "", ""),
@@ -168,7 +170,10 @@ fn the_schedule_uses_the_exercises_that_are_on() {
     let mut on = [true; 9];
     on[0] = false;
     assert_eq!(s.schedule().exercises, Rotation::new(&on).unwrap());
-    assert_eq!(Settings::default().schedule().exercises, Rotation::default());
+    assert_eq!(
+        Settings::default().schedule().exercises,
+        Rotation::default()
+    );
 }
 
 #[test]
