@@ -12,12 +12,18 @@ import {
   SITTING_TIME,
   type Settings,
   type SettingsView,
+  type ShortcutErrors,
+  type Theme,
+  VOLUME,
   addApp,
   describeError,
   endTimeLimits,
+  formatShortcut,
   formatTime,
+  isMac,
   startTimeLimits,
   removeApp,
+  shortcutFromKey,
   stepValue,
   useSettings,
 } from "./settings";
@@ -32,15 +38,36 @@ import {
   toggleExercise,
 } from "./exercises";
 
-type Tab = "breaks" | "active-hours" | "exercises" | "meetings" | "general" | "data";
+type Tab =
+  | "breaks"
+  | "active-hours"
+  | "exercises"
+  | "meetings"
+  | "sound"
+  | "general"
+  | "data";
 
 const TABS: [Tab, string][] = [
   ["breaks", "Breaks"],
   ["active-hours", "Active hours"],
   ["exercises", "Exercises"],
   ["meetings", "Meetings"],
+  ["sound", "Sound and keys"],
   ["general", "General"],
   ["data", "Data and config"],
+];
+
+const THEMES: [Theme, string][] = [
+  ["system", "System"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+];
+
+type ShortcutKey = "take_break_shortcut" | "pause_shortcut";
+
+const SHORTCUTS: [ShortcutKey, keyof ShortcutErrors, string][] = [
+  ["take_break_shortcut", "take_break", "Take a break now"],
+  ["pause_shortcut", "pause", "Pause for 1 hour"],
 ];
 
 function Stepper(props: {
@@ -587,6 +614,145 @@ function MeetingsSection({ s, update }: { s: Settings; update: (s: Settings) => 
   );
 }
 
+const MODIFIER_KEYS = ["Shift", "Control", "Alt", "Meta", "OS"];
+
+function ShortcutRow(props: {
+  id: string;
+  label: string;
+  value: string;
+  other: string;
+  error: string | null;
+  onChange: (shortcut: string) => void;
+}) {
+  const { id, label, value, other, error, onChange } = props;
+  const mac = isMac();
+  const [recording, setRecording] = useState(false);
+  const [problem, setProblem] = useState("");
+  const stop = () => {
+    setRecording(false);
+    setProblem("");
+  };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!recording || e.key === "Tab") return;
+    e.preventDefault();
+    if (e.key === "Escape") return stop();
+    if (MODIFIER_KEYS.includes(e.key)) return;
+    const shortcut = shortcutFromKey(e, mac);
+    if (shortcut === null) {
+      setProblem(
+        mac
+          ? "Hold ⌘, ⌃, ⌥ or ⇧ and press a letter, a number or an F key."
+          : "Hold Ctrl, Alt, Shift or Win and press a letter, a number or an F key.",
+      );
+    } else if (shortcut === other) {
+      setProblem(`${formatShortcut(shortcut, mac)} is already the other shortcut.`);
+    } else {
+      stop();
+      if (shortcut !== value) onChange(shortcut);
+    }
+  };
+  const message = problem || error;
+  return (
+    <div className="row shortcut-row">
+      <div className="row-text">
+        <div id={`${id}-label`}>{label}</div>
+        {message && (
+          <div id={`${id}-error`} className="field-error" role="alert">
+            {message}
+          </div>
+        )}
+      </div>
+      <div className="shortcut">
+        <kbd aria-label={`Shortcut: ${formatShortcut(value, mac)}`}>{formatShortcut(value, mac)}</kbd>
+        <button
+          type="button"
+          className={recording ? "link recording" : "link"}
+          aria-describedby={message ? `${id}-error` : undefined}
+          aria-label={recording ? `Press the new keys for ${label}, or Escape to cancel` : `Change the shortcut for ${label}`}
+          onClick={(e) => {
+            // WebKit does not focus a clicked button; key presses must reach it.
+            e.currentTarget.focus();
+            if (recording) stop();
+            else setRecording(true);
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={stop}
+        >
+          {recording ? "Press the new keys…" : "Change"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SoundSection({
+  s,
+  errors,
+  update,
+}: {
+  s: Settings;
+  errors: ShortcutErrors;
+  update: (s: Settings) => void;
+}) {
+  const k = s.sound_and_keys;
+  const set = (patch: Partial<Settings["sound_and_keys"]>) =>
+    update({ ...s, sound_and_keys: { ...k, ...patch } });
+  // The slider moves at once; the file is written when it stops moving.
+  const [volume, setVolume] = useState(k.volume);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => setVolume(k.volume), [k.volume]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const moveVolume = (v: number) => {
+    setVolume(v);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => set({ volume: v }), 300);
+  };
+  return (
+    <>
+      <Switch
+        label="Sound"
+        help="A soft sound at the start and end of a break."
+        on={k.sound}
+        onChange={(on) => set({ sound: on })}
+      />
+      <div className="row">
+        <label htmlFor="volume" className="row-label">
+          Volume
+        </label>
+        <div className="volume">
+          <input
+            id="volume"
+            type="range"
+            min={VOLUME.min}
+            max={VOLUME.max}
+            step={VOLUME.step}
+            value={volume}
+            disabled={!k.sound}
+            aria-valuetext={`${volume}%`}
+            onChange={(e) => moveVolume(Number(e.target.value))}
+          />
+          <span className="num" aria-hidden="true">
+            {volume}%
+          </span>
+        </div>
+      </div>
+      <h2 className="subhead">Keyboard shortcuts</h2>
+      <p className="row-help">They work in every app while Sitless runs.</p>
+      {SHORTCUTS.map(([key, errorKey, label]) => (
+        <ShortcutRow
+          key={key}
+          id={key}
+          label={label}
+          value={k[key]}
+          other={key === "take_break_shortcut" ? k.pause_shortcut : k.take_break_shortcut}
+          error={errors[errorKey]}
+          onChange={(shortcut) => set({ [key]: shortcut })}
+        />
+      ))}
+    </>
+  );
+}
+
 function GeneralSection({ s, update }: { s: Settings; update: (s: Settings) => void }) {
   const [version, setVersion] = useState("");
   useEffect(() => {
@@ -606,6 +772,26 @@ function GeneralSection({ s, update }: { s: Settings; update: (s: Settings) => v
         on={s.general.check_for_updates}
         onChange={(on) => update({ ...s, general: { ...s.general, check_for_updates: on } })}
       />
+      <div className="row">
+        <div className="row-text">
+          <div className="row-label" id="theme-label">
+            Theme
+          </div>
+          <div className="row-help">System follows your computer's light or dark mode.</div>
+        </div>
+        <div className="segmented" role="group" aria-labelledby="theme-label">
+          {THEMES.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={s.general.theme === id}
+              onClick={() => update({ ...s, general: { ...s.general, theme: id } })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="footnote">Sitless {version} · MIT license · Open source on GitHub</p>
     </>
   );
@@ -620,6 +806,28 @@ function DataSection({
   onImported: (v: SettingsView) => void;
   toast: (msg: string) => void;
 }) {
+  // Delete all data needs a second click; leaving the section resets it.
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteData = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setConfirmDelete(false);
+    try {
+      await invoke("delete_all_data");
+      toast("All history and pain scores deleted.");
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+  const openCfg = async () => {
+    try {
+      await invoke("open_config_file");
+    } catch (e) {
+      toast(String(e));
+    }
+  };
   const exportCfg = async () => {
     try {
       const path = await invoke<string | null>("export_settings");
@@ -653,6 +861,9 @@ function DataSection({
         <div className="row-help">Every setting here is also in this file. Edit it by hand and Sitless reloads it.</div>
         <code className="path">{view.path}</code>
         <div className="buttons">
+          <button type="button" className="secondary" onClick={openCfg}>
+            Open config file
+          </button>
           <button type="button" className="secondary" onClick={exportCfg}>
             Export settings
           </button>
@@ -660,6 +871,23 @@ function DataSection({
             Import settings
           </button>
         </div>
+      </div>
+      <div className="row delete-row">
+        <div className="row-text">
+          <div className="row-label">Delete all data</div>
+          <div className="row-help" id="delete-help">
+            Deletes your break history and pain scores. Your settings stay.
+          </div>
+        </div>
+        <button
+          type="button"
+          className={confirmDelete ? "danger confirm" : "danger"}
+          aria-describedby="delete-help"
+          onClick={deleteData}
+          onBlur={() => setConfirmDelete(false)}
+        >
+          {confirmDelete ? "Click again to delete" : "Delete all data"}
+        </button>
       </div>
     </>
   );
@@ -726,6 +954,9 @@ export default function SettingsWindow() {
             <ExercisesSection s={view.settings} update={update} toast={toast} />
           )}
           {view && tab === "meetings" && <MeetingsSection s={view.settings} update={update} />}
+          {view && tab === "sound" && (
+            <SoundSection s={view.settings} errors={view.shortcut_errors} update={update} />
+          )}
           {view && tab === "general" && <GeneralSection s={view.settings} update={update} />}
           {view && tab === "data" && <DataSection view={view} onImported={setView} toast={toast} />}
         </main>

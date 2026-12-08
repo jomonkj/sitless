@@ -3,7 +3,7 @@
 //! Pure text <-> settings conversion; the shell owns the file. Every
 //! option in the Settings window has a key with the same name, under a
 //! table named after its Settings section (`[breaks]`, `[active_hours]`,
-//! `[exercises]`, `[meetings]`, `[general]`).
+//! `[exercises]`, `[meetings]`, `[sound_and_keys]`, `[general]`).
 //! Missing keys take their default. Unknown keys, wrong types and values
 //! out of range are errors that name the line, so a bad edit can be shown
 //! to the user while the last good settings stay active.
@@ -56,6 +56,13 @@ pub const IDLE_TIME: Limits = Limits {
     step: 1,
     unit: "minutes",
 };
+/// Sound volume, in percent.
+pub const VOLUME: Limits = Limits {
+    min: 0,
+    max: 100,
+    step: 1,
+    unit: "percent",
+};
 
 pub const LONG_BREAK_AFTER: Limits = Limits {
     min: 2,
@@ -94,6 +101,7 @@ pub struct Settings {
     pub active_hours: ActiveHoursSettings,
     pub exercises: Exercises,
     pub meetings: Meetings,
+    pub sound_and_keys: SoundAndKeys,
     pub general: General,
 }
 
@@ -156,6 +164,116 @@ pub struct ExerciseSetting {
     pub why: String,
     pub steps: Vec<String>,
     pub on: bool,
+}
+
+/// The **Sound and keys** section.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundAndKeys {
+    /// A soft sound at the start and end of a break.
+    pub sound: bool,
+    /// Sound volume in percent, 0 to 100.
+    pub volume: u32,
+    /// Global shortcut for **Take a break now**, as [`normalize_shortcut`] writes it.
+    pub take_break_shortcut: String,
+    /// Global shortcut for **Pause for 1 hour** (or resume).
+    pub pause_shortcut: String,
+}
+
+impl Default for SoundAndKeys {
+    fn default() -> Self {
+        Self {
+            sound: true,
+            volume: 60,
+            take_break_shortcut: "CmdOrCtrl+Shift+B".to_string(),
+            pause_shortcut: "CmdOrCtrl+Shift+P".to_string(),
+        }
+    }
+}
+
+/// The look of every Sitless window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follow the computer's light or dark mode.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    /// The name used in `config.toml`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        }
+    }
+}
+
+/// Modifiers a shortcut may use, in the order they are written.
+const MODIFIERS: [&str; 5] = ["CmdOrCtrl", "Ctrl", "Alt", "Shift", "Super"];
+
+fn modifier(token: &str) -> Option<&'static str> {
+    Some(match token.to_ascii_lowercase().as_str() {
+        // Cmd is how a Mac user writes it; CmdOrCtrl keeps the file
+        // working on Windows and Linux too.
+        "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" | "cmd" | "command" => {
+            "CmdOrCtrl"
+        }
+        "ctrl" | "control" => "Ctrl",
+        "alt" | "option" => "Alt",
+        "shift" => "Shift",
+        "super" | "meta" | "win" => "Super",
+        _ => return None,
+    })
+}
+
+fn shortcut_key(token: &str) -> Option<String> {
+    let upper = token.to_ascii_uppercase();
+    let mut chars = upper.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_uppercase() || c.is_ascii_digit() => Some(upper),
+        (Some('F'), Some(_)) => {
+            let digits = &upper[1..];
+            let n: u8 = digits.parse().ok()?;
+            ((1..=24).contains(&n) && !digits.starts_with(['0', '+'])).then_some(upper)
+        }
+        _ => None,
+    }
+}
+
+/// A global shortcut written the one way Sitless writes it: modifiers in
+/// the order CmdOrCtrl, Ctrl, Alt, Shift, Super, then one key (A to Z, 0
+/// to 9 or F1 to F24), joined by `+`. Case and spaces are ignored, and
+/// `Cmd`, `Control`, `Option` and `Meta` are accepted. At least one
+/// modifier is needed, so a shortcut never takes a plain key from other
+/// apps. `None` if `text` is not such a shortcut.
+pub fn normalize_shortcut(text: &str) -> Option<String> {
+    let tokens: Vec<&str> = text.split('+').map(str::trim).collect();
+    let (key, mods) = tokens.split_last()?;
+    if mods.is_empty() {
+        return None;
+    }
+    let key = shortcut_key(key)?;
+    let mut found = [false; MODIFIERS.len()];
+    for token in mods {
+        let m = modifier(token)?;
+        let i = MODIFIERS.iter().position(|x| *x == m)?;
+        if found[i] {
+            return None;
+        }
+        found[i] = true;
+    }
+    let mut out: Vec<&str> = MODIFIERS
+        .iter()
+        .zip(found)
+        .filter(|(_, f)| *f)
+        .map(|(m, _)| *m)
+        .collect();
+    out.push(&key);
+    Some(out.join("+"))
 }
 
 /// The **Meetings** section.
@@ -302,6 +420,8 @@ pub struct General {
     pub check_for_updates: bool,
     /// Open Sitless when the user signs in to this computer.
     pub start_at_login: bool,
+    /// System, light or dark.
+    pub theme: Theme,
 }
 
 impl Default for General {
@@ -309,6 +429,7 @@ impl Default for General {
         Self {
             check_for_updates: true,
             start_at_login: true,
+            theme: Theme::System,
         }
     }
 }
@@ -421,7 +542,19 @@ impl Settings {
             .map(|e| (e, &nowhere))
             .collect();
         check_exercises("", &exercises, None)?;
+        let k = &self.sound_and_keys;
+        check("volume", VOLUME, k.volume.into(), None)?;
+        let take = check_shortcut("take_break_shortcut", &k.take_break_shortcut, None)?;
+        let pause = check_shortcut("pause_shortcut", &k.pause_shortcut, None)?;
+        check_shortcuts_differ(&take, &pause, None)?;
         Ok(())
+    }
+
+    /// Volume for the break sounds, 0.0 to 1.0; `None` when there should
+    /// be no sound.
+    pub fn sound_volume(&self) -> Option<f32> {
+        let k = &self.sound_and_keys;
+        (k.sound && k.volume > 0).then(|| k.volume.min(VOLUME.max) as f32 / 100.0)
     }
 }
 
@@ -495,6 +628,46 @@ fn check(
         Some((src, span)) => error_at(src, Some(span), message),
         None => error_at("", None, message),
     })
+}
+
+fn at_or_none(at: Option<(&str, Range<usize>)>, message: String) -> ConfigError {
+    match at {
+        Some((src, span)) => error_at(src, Some(span), message),
+        None => error_at("", None, message),
+    }
+}
+
+/// `value` as [`normalize_shortcut`] writes it, or an error naming `name`.
+fn check_shortcut(
+    name: &str,
+    value: &str,
+    at: Option<(&str, Range<usize>)>,
+) -> Result<String, ConfigError> {
+    normalize_shortcut(value).ok_or_else(|| {
+        at_or_none(
+            at,
+            format!(
+                "{name} needs one or more of CmdOrCtrl, Ctrl, Alt, Shift, Super and one key \
+                 (A to Z, 0 to 9 or F1 to F24), such as CmdOrCtrl+Shift+B, not {value:?}"
+            ),
+        )
+    })
+}
+
+fn check_shortcuts_differ(
+    take: &str,
+    pause: &str,
+    at: Option<(&str, Range<usize>)>,
+) -> Result<(), ConfigError> {
+    if take == pause {
+        return Err(at_or_none(
+            at,
+            format!(
+                "take_break_shortcut and pause_shortcut are the same ({take}); use two different shortcuts"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks the meeting list: names not blank or too long, none twice
@@ -622,7 +795,17 @@ struct RawFile {
     active_hours: RawActiveHours,
     exercises: RawExercises,
     meetings: RawMeetings,
+    sound_and_keys: RawSoundAndKeys,
     general: RawGeneral,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawSoundAndKeys {
+    sound: Option<bool>,
+    volume: Option<Spanned<i64>>,
+    take_break_shortcut: Option<Spanned<String>>,
+    pause_shortcut: Option<Spanned<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -698,6 +881,7 @@ struct RawActiveHours {
 struct RawGeneral {
     check_for_updates: Option<bool>,
     start_at_login: Option<bool>,
+    theme: Option<Theme>,
 }
 
 /// Read `config.toml`. Never panics, whatever the input.
@@ -755,7 +939,9 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             .general
             .start_at_login
             .unwrap_or(defaults.general.start_at_login),
+        theme: raw.general.theme.unwrap_or(defaults.general.theme),
     };
+    let sound_and_keys = parse_sound_and_keys(src, raw.sound_and_keys, defaults.sound_and_keys)?;
     let apps = match raw.meetings.apps {
         None => defaults.meetings.apps,
         Some(list) => {
@@ -798,7 +984,47 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
         active_hours,
         exercises,
         meetings,
+        sound_and_keys,
         general,
+    })
+}
+
+fn parse_sound_and_keys(
+    src: &str,
+    raw: RawSoundAndKeys,
+    defaults: SoundAndKeys,
+) -> Result<SoundAndKeys, ConfigError> {
+    let volume = match raw.volume {
+        None => defaults.volume,
+        Some(v) => check("volume", VOLUME, *v.get_ref(), Some((src, v.span())))?,
+    };
+    let shortcut = |name, field: Option<Spanned<String>>, default: String| match field {
+        None => Ok((default, None)),
+        Some(v) => {
+            let span = v.span();
+            check_shortcut(name, v.get_ref(), Some((src, span.clone()))).map(|s| (s, Some(span)))
+        }
+    };
+    let (take_break_shortcut, take_span) = shortcut(
+        "take_break_shortcut",
+        raw.take_break_shortcut,
+        defaults.take_break_shortcut,
+    )?;
+    let (pause_shortcut, pause_span) = shortcut(
+        "pause_shortcut",
+        raw.pause_shortcut,
+        defaults.pause_shortcut,
+    )?;
+    check_shortcuts_differ(
+        &take_break_shortcut,
+        &pause_shortcut,
+        pause_span.or(take_span).map(|span| (src, span)),
+    )?;
+    Ok(SoundAndKeys {
+        sound: raw.sound.unwrap_or(defaults.sound),
+        volume,
+        take_break_shortcut,
+        pause_shortcut,
     })
 }
 
@@ -873,6 +1099,7 @@ pub fn encode(settings: &Settings) -> String {
     let b = &settings.breaks;
     let a = &settings.active_hours;
     let g = &settings.general;
+    let k = &settings.sound_and_keys;
     let days = DAY_NAMES
         .iter()
         .zip(a.active_days)
@@ -922,11 +1149,23 @@ pub fn encode(settings: &Settings) -> String {
          # Write the app's name as macOS shows it, or its bundle id. At most {} apps.\n\
          apps = [{}]\n\
          \n\
+         [sound_and_keys]\n\
+         # A soft sound at the start and end of a break.\n\
+         sound = {}\n\
+         # Sound volume in percent: {} to {}.\n\
+         volume = {}\n\
+         # Global shortcuts: one or more of CmdOrCtrl, Ctrl, Alt, Shift, Super and one\n\
+         # key (A to Z, 0 to 9 or F1 to F24), such as \"CmdOrCtrl+Shift+B\".\n\
+         take_break_shortcut = {}\n\
+         pause_shortcut = {}\n\
+         \n\
          [general]\n\
          # Look for a new version once a day. Sitless asks before it installs.\n\
          check_for_updates = {}\n\
          # Open Sitless when you sign in to this computer.\n\
-         start_at_login = {}\n",
+         start_at_login = {}\n\
+         # Look of the windows: \"system\" follows your computer; or \"light\" or \"dark\".\n\
+         theme = \"{}\"\n",
         SITTING_TIME.min,
         SITTING_TIME.max,
         SITTING_TIME.step,
@@ -951,8 +1190,15 @@ pub fn encode(settings: &Settings) -> String {
         m.wait_during_fullscreen,
         MAX_APPS,
         apps.join(", "),
+        k.sound,
+        VOLUME.min,
+        VOLUME.max,
+        k.volume,
+        toml::Value::String(k.take_break_shortcut.clone()),
+        toml::Value::String(k.pause_shortcut.clone()),
         g.check_for_updates,
         g.start_at_login,
+        g.theme.as_str(),
     ) + &encode_exercises(&settings.exercises)
 }
 
@@ -978,6 +1224,144 @@ fn encode_exercises(exercises: &Exercises) -> String {
         ));
     }
     out
+}
+
+/// The text of `config.toml` after saving `settings` into `existing`, the
+/// file as it is now. Only values that differ are rewritten, each keeping
+/// its trailing comment; the user's comments, blank lines and key order
+/// stay. Keys the file lacks are added with the comments [`encode`] gives
+/// them, and keys Sitless does not know are dropped so the file loads
+/// again. Works on every key [`encode`] writes, so a new section needs
+/// nothing here. Text that is empty or not TOML is replaced by [`encode`].
+pub fn update(existing: &str, settings: &Settings) -> String {
+    use toml_edit::DocumentMut;
+    let fresh = encode(settings);
+    if existing.trim().is_empty() {
+        return fresh;
+    }
+    let defaults = encode(&Settings::default());
+    let (Ok(mut doc), Ok(wanted), Ok(defaults)) = (
+        existing.parse::<DocumentMut>(),
+        fresh.parse::<DocumentMut>(),
+        defaults.parse::<DocumentMut>(),
+    ) else {
+        return fresh;
+    };
+    merge_table(
+        doc.as_table_mut(),
+        wanted.as_table(),
+        Some(defaults.as_table()),
+        false,
+    );
+    let text = doc.to_string();
+    // A layout this merge cannot keep (say, a table written twice in
+    // different styles) gets the plain file rather than wrong settings.
+    if parse(&text).as_ref() == Ok(settings) {
+        text
+    } else {
+        fresh
+    }
+}
+
+/// Make `old` hold the values of `new`, keeping `old`'s formatting.
+/// A key `old` lacks is only added when its value is not the default
+/// (a missing key means the default), so a save changes no more than it
+/// must. `inline` is true inside `{ ... }`, where comments cannot go.
+fn merge_table(
+    old: &mut dyn toml_edit::TableLike,
+    new: &dyn toml_edit::TableLike,
+    defaults: Option<&dyn toml_edit::TableLike>,
+    inline: bool,
+) {
+    use toml_edit::Item;
+    let unknown: Vec<String> = old
+        .iter()
+        .filter(|(k, _)| !new.contains_key(k))
+        .map(|(k, _)| k.to_string())
+        .collect();
+    for key in unknown {
+        old.remove(&key);
+    }
+    for (key, new_item) in new.iter() {
+        let default = defaults.and_then(|d| d.get(key));
+        let Some(old_item) = old.get_mut(key) else {
+            if default.is_some_and(|d| same_item(d, new_item)) {
+                continue;
+            }
+            let mut item = new_item.clone();
+            if inline {
+                if let Item::Table(t) = item {
+                    item = Item::Value(t.into_inline_table().into());
+                }
+                if let Some(v) = item.as_value_mut() {
+                    v.decor_mut().clear();
+                }
+                old.insert(key, item);
+            } else {
+                if let Item::Table(t) = &mut item {
+                    // Goes after the tables already in the file.
+                    t.set_position(None);
+                }
+                let (full_key, _) = new.get_key_value(key).expect("key is in new");
+                old.entry_format(full_key).or_insert(item);
+            }
+            continue;
+        };
+        match (old_item.is_table_like(), new_item.as_table_like()) {
+            (true, Some(new_table)) => {
+                let is_inline = inline || old_item.is_inline_table();
+                let old_table = old_item.as_table_like_mut().expect("table-like");
+                let default = default.and_then(|d| d.as_table_like());
+                merge_table(old_table, new_table, default, is_inline);
+            }
+            _ => match (old_item.as_value_mut(), new_item.as_value()) {
+                (Some(old_value), Some(new_value)) => {
+                    if !same_value(old_value, new_value) {
+                        let decor = old_value.decor().clone();
+                        *old_value = new_value.clone();
+                        *old_value.decor_mut() = decor;
+                    }
+                }
+                _ => *old_item = new_item.clone(),
+            },
+        }
+    }
+}
+
+/// Equal as TOML, whatever the formatting.
+fn same_item(a: &toml_edit::Item, b: &toml_edit::Item) -> bool {
+    match (a.as_table_like(), b.as_table_like()) {
+        (Some(a), Some(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|w| same_item(v, w)))
+        }
+        _ => match (a.as_value(), b.as_value()) {
+            (Some(a), Some(b)) => same_value(a, b),
+            _ => false,
+        },
+    }
+}
+
+/// Equal as TOML values, whatever the formatting.
+fn same_value(a: &toml_edit::Value, b: &toml_edit::Value) -> bool {
+    use toml_edit::Value as V;
+    match (a, b) {
+        (V::String(a), V::String(b)) => a.value() == b.value(),
+        (V::Integer(a), V::Integer(b)) => a.value() == b.value(),
+        (V::Float(a), V::Float(b)) => a.value().to_bits() == b.value().to_bits(),
+        (V::Boolean(a), V::Boolean(b)) => a.value() == b.value(),
+        (V::Datetime(a), V::Datetime(b)) => a.value() == b.value(),
+        (V::Array(a), V::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_value(a, b))
+        }
+        (V::InlineTable(a), V::InlineTable(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|w| same_value(v, w)))
+        }
+        _ => false,
+    }
 }
 
 /// What a reload of the file did.

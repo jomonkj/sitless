@@ -99,6 +99,37 @@ fn save_writes_the_file_and_a_reload_of_our_own_write_changes_nothing() {
 }
 
 #[test]
+fn a_settings_save_keeps_the_users_comments_and_key_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mine = "# My own notes about Sitless.\n\n\
+                [general]\n\
+                check_for_updates = false # no network at work\n\n\
+                # 45 minutes, my physio said.\n\
+                [breaks]\n\
+                sitting_time = 45\n\
+                break_time = 3 # short ones\n";
+    fs::write(&path, mine).unwrap();
+    let mut file = ConfigFile::open(path.clone());
+    let mut s = file.settings().clone();
+    s.breaks.break_time = 5;
+    s.sound_and_keys.volume = 40;
+    file.save(s.clone()).unwrap();
+
+    let text = fs::read_to_string(&path).unwrap();
+    for kept in [
+        "# My own notes about Sitless.\n\n[general]\n",
+        "check_for_updates = false # no network at work\n",
+        "# 45 minutes, my physio said.\n[breaks]\nsitting_time = 45\n",
+        "break_time = 5 # short ones\n",
+    ] {
+        assert!(text.contains(kept), "lost {kept:?} in:\n{text}");
+    }
+    assert!(text.contains("volume = 40"), "{text}");
+    assert_eq!(*ConfigFile::open(path).settings(), s);
+}
+
+#[test]
 fn save_refuses_values_out_of_range() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");

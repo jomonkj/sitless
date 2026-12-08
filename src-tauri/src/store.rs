@@ -166,6 +166,12 @@ impl Store {
         self.history.add_sitting(day, time);
     }
 
+    /// Delete the break history and pain answers, and save at once.
+    pub fn delete_all_data(&mut self) -> io::Result<()> {
+        self.history.delete_all_data();
+        self.save()
+    }
+
     /// Whether to ask "How is your back today?" for `day`.
     pub fn should_ask_pain(&self, day: Day) -> bool {
         self.history.should_ask_pain(day)

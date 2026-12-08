@@ -31,10 +31,28 @@ export interface Settings {
     /** No break while one of these apps is in front. */
     apps: string[];
   };
+  sound_and_keys: {
+    /** A soft sound at the start and end of a break. */
+    sound: boolean;
+    /** Percent, 0 to 100. */
+    volume: number;
+    /** Such as "CmdOrCtrl+Shift+B"; see `shortcutFromKey`. */
+    take_break_shortcut: string;
+    pause_shortcut: string;
+  };
   general: {
     check_for_updates: boolean;
     start_at_login: boolean;
+    theme: Theme;
   };
+}
+
+export type Theme = "system" | "light" | "dark";
+
+/** Shortcuts that could not be registered, with the reason. */
+export interface ShortcutErrors {
+  take_break: string | null;
+  pause: string | null;
 }
 
 /** Why config.toml is not in use; line and column start at 1. */
@@ -49,6 +67,7 @@ export interface SettingsView {
   error: ConfigError | null;
   /** Full path of config.toml. */
   path: string;
+  shortcut_errors: ShortcutErrors;
 }
 
 export interface Limits {
@@ -109,6 +128,60 @@ export function removeApp(apps: string[], name: string): string[] {
 export function stepValue(value: number, limits: Limits, direction: 1 | -1): number {
   const next = value + direction * limits.step;
   return Math.min(limits.max, Math.max(limits.min, next));
+}
+
+/** Same limits as sitless-core's settings module, in percent. */
+export const VOLUME: Limits = { min: 0, max: 100, step: 1 };
+
+/** The keys of a key press that `shortcutFromKey` reads. */
+export interface KeyPress {
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+export function isMac(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+}
+
+/**
+ * The shortcut a key press makes, written as config.toml writes it, or
+ * null while only modifiers are held or for a key Sitless cannot use.
+ * Cmd on a Mac and Ctrl elsewhere are written CmdOrCtrl so the file works
+ * on both. The key comes from its place on the keyboard (`code`), so
+ * Option+P is P, not the letter Option types.
+ */
+export function shortcutFromKey(e: KeyPress, mac: boolean): string | null {
+  const m = /^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/.exec(e.code);
+  if (!m) return null;
+  const key = m[1] ?? m[2] ?? m[3];
+  const mods = [
+    (mac ? e.metaKey : e.ctrlKey) && "CmdOrCtrl",
+    mac && e.ctrlKey && "Ctrl",
+    e.altKey && "Alt",
+    e.shiftKey && "Shift",
+    !mac && e.metaKey && "Super",
+  ].filter((x): x is string => typeof x === "string");
+  return mods.length === 0 ? null : [...mods, key].join("+");
+}
+
+const MAC_SYMBOLS: Record<string, string> = {
+  CmdOrCtrl: "⌘",
+  Ctrl: "⌃",
+  Alt: "⌥",
+  Shift: "⇧",
+  Super: "⌘",
+};
+const PC_NAMES: Record<string, string> = { CmdOrCtrl: "Ctrl", Super: "Win" };
+
+/** A shortcut as people read it: "⌘ ⇧ B" on a Mac, "Ctrl+Shift+B" elsewhere. */
+export function formatShortcut(shortcut: string, mac: boolean): string {
+  const parts = shortcut.split("+");
+  return mac
+    ? parts.map((p) => MAC_SYMBOLS[p] ?? p).join(" ")
+    : parts.map((p) => PC_NAMES[p] ?? p).join("+");
 }
 
 export function describeError(e: ConfigError): string {

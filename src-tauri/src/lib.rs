@@ -11,6 +11,7 @@ mod first_run;
 mod monitors;
 mod platform;
 mod settings;
+mod shortcuts;
 mod sound;
 pub mod store;
 mod updates;
@@ -21,7 +22,7 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
-use sitless_core::settings::{ExerciseSetting, Settings};
+use sitless_core::settings::{ExerciseSetting, Settings, SoundAndKeys, Theme};
 use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
     BreakKind, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock,
@@ -37,8 +38,6 @@ use tauri::{
 const PAUSE_PREFIX: &str = "pause-";
 const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
-const TAKE_BREAK_SHORTCUT: &str = "CmdOrCtrl+Shift+B";
-const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
 const HISTORY_MENU_ID: &str = "history";
 const MENU_CHECK_NOW: &str = "check-updates";
 const MENU_AUTO_CHECK: &str = "auto-check-updates";
@@ -241,9 +240,25 @@ fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
 /// `general.check_for_updates`.
 struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
 
-/// Use new settings from now on: the engine's schedule, the updater and
-/// start at login (the first-run screen sets that one when it finishes).
+/// The theme, sound and shortcuts from `settings`; at start and on every change.
+fn use_look_sound_and_keys(app: &AppHandle, settings: &Settings) {
+    app.set_theme(match settings.general.theme {
+        Theme::System => None,
+        Theme::Light => Some(tauri::Theme::Light),
+        Theme::Dark => Some(tauri::Theme::Dark),
+    });
+    sound::set_volume(settings.sound_volume());
+    shortcuts::apply(app, &settings.sound_and_keys);
+    if let Some(tray) = app.try_state::<Tray>() {
+        tray.show_shortcuts(&settings.sound_and_keys);
+    }
+}
+
+/// Use new settings from now on: the engine's schedule, the updater,
+/// the look, sound and shortcuts, and start at login (the first-run
+/// screen sets that one when it finishes).
 fn use_settings(app: &AppHandle, settings: &Settings) {
+    use_look_sound_and_keys(app, settings);
     {
         let engine = app.state::<Mutex<Engine>>();
         let mut engine = engine.lock().expect("engine lock");
@@ -275,6 +290,7 @@ struct Tray {
     status: MenuItem<tauri::Wry>,
     long_break: MenuItem<tauri::Wry>,
     today: MenuItem<tauri::Wry>,
+    take: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
 }
 
@@ -328,6 +344,14 @@ impl Tray {
         let _ = self.status.set_text(&labels.status);
         let _ = self.long_break.set_text(&labels.long_break);
         let _ = self.pause.set_text(labels.pause);
+    }
+
+    /// Show the global shortcuts next to their menu items.
+    fn show_shortcuts(&self, keys: &SoundAndKeys) {
+        let _ = self
+            .take
+            .set_accelerator(Some(keys.take_break_shortcut.as_str()));
+        let _ = self.pause.set_accelerator(Some(keys.pause_shortcut.as_str()));
     }
 
     fn show_today(&self, stats: DayStats) {
@@ -704,14 +728,9 @@ fn log_presence(event: &Event, engine: &Engine) {
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
     let long_break = MenuItem::with_id(app, "long-break", "Long breaks off", false, None::<&str>)?;
-    let take = MenuItem::with_id(
-        app,
-        "take",
-        "Take a break now",
-        true,
-        Some(TAKE_BREAK_SHORTCUT),
-    )?;
-    let pause = MenuItem::with_id(app, "pause", "Pause for 1 hour", true, Some(PAUSE_SHORTCUT))?;
+    // Shortcuts are shown by `Tray::show_shortcuts` once settings are applied.
+    let take = MenuItem::with_id(app, "take", "Take a break now", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause for 1 hour", true, None::<&str>)?;
     let today = MenuItem::with_id(
         app,
         "today",
@@ -776,31 +795,54 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         status,
         long_break,
         today,
+        take,
         pause,
     })
 }
 
-#[cfg(desktop)]
-fn register_shortcuts(app: &tauri::App) {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-    let shortcuts = app.global_shortcut();
-    let take = shortcuts.on_shortcut(TAKE_BREAK_SHORTCUT, |app, _, e| {
-        if e.state() == ShortcutState::Pressed {
-            send(app, Event::User(UserAction::TakeBreakNow));
-        }
-    });
-    let pause = shortcuts.on_shortcut(PAUSE_SHORTCUT, |app, _, e| {
-        if e.state() == ShortcutState::Pressed {
-            toggle_pause(app);
-        }
-    });
-    // Another app may own a shortcut. The tray items still work; Settings
-    // will show the error once it exists (ticket #13).
-    for (key, result) in [(TAKE_BREAK_SHORTCUT, take), (PAUSE_SHORTCUT, pause)] {
-        if let Err(e) = result {
-            eprintln!("sitless: could not register {key}: {e}");
-        }
+/// Open `config.toml` in a text editor.
+#[tauri::command]
+fn open_config_file(config: tauri::State<'_, Mutex<config_file::ConfigFile>>) -> Result<(), String> {
+    let path = config.lock().expect("config lock").path().to_path_buf();
+    // A .toml file often has no app of its own, so ask for a text editor.
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("open");
+        c.arg("-t").arg(&path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut c = std::process::Command::new("notepad.exe");
+        c.arg(&path);
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("could not open {}: {e}", path.display()))
+}
+
+/// **Delete all data**: break history and pain answers. Settings stay.
+/// The window asks for a second click before it calls this.
+#[tauri::command]
+fn delete_all_data(app: AppHandle) -> Result<(), String> {
+    {
+        let store = app.state::<Mutex<Store>>();
+        let mut store = store.lock().expect("store lock");
+        store
+            .delete_all_data()
+            .map_err(|e| format!("could not delete the data: {e}"))?;
     }
+    eprintln!("sitless: break history and pain answers deleted");
+    checkin::history_changed(&app);
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -818,12 +860,15 @@ pub fn run() {
     builder
         .manage(Mutex::new(PauseWindows::default()))
         .manage(checkin::PendingPain::default())
+        .manage(shortcuts::Shortcuts::default())
         .invoke_handler(tauri::generate_handler![
             get_view_state,
             settings::get_settings,
             settings::save_settings,
             settings::export_settings,
             settings::import_settings,
+            open_config_file,
+            delete_all_data,
             user_action,
             checkin::answer_pain,
             checkin::get_history,
@@ -844,6 +889,7 @@ pub fn run() {
             }
             let started = store.first_run_done();
             let start_at_login = config.settings().general.start_at_login;
+            let initial = config.settings().clone();
             app.manage(Mutex::new(Engine::new(config.settings(), started)));
             app.manage(Mutex::new(updates::Updates::new(
                 config.settings().general.check_for_updates,
@@ -859,8 +905,7 @@ pub fn run() {
                 }
                 Err(e) => eprintln!("sitless: config.toml changes will not reload: {e}"),
             }
-            #[cfg(desktop)]
-            register_shortcuts(app);
+            use_look_sound_and_keys(app.handle(), &initial);
             if started {
                 // Follow config.toml, and point the login item at this
                 // copy of the app if it moved.
