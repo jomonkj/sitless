@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use sitless_core::{
-    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Outcome, State, UserAction, step,
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Outcome, Rotation, State, UserAction,
+    step,
 };
 
 fn arb_config() -> impl Strategy<Value = Config> {
@@ -111,7 +112,65 @@ proptest! {
     }
 }
 
+/// A list of 1 to 64 exercises with at least one on.
+fn arb_rotation() -> impl Strategy<Value = Rotation> {
+    prop::collection::vec(any::<bool>(), 1..=Rotation::MAX).prop_filter_map(
+        "at least one exercise on",
+        |on| Rotation::new(&on),
+    )
+}
+
 proptest! {
+    #[test]
+    fn breaks_and_warnings_only_use_exercises_that_are_on(
+        first in arb_rotation(),
+        inputs in arb_inputs(),
+        changes in prop::collection::vec((0usize..400, arb_rotation()), 0..6),
+    ) {
+        let config = Config {
+            sitting: Duration::from_secs(60),
+            short_break: Duration::from_secs(20),
+            exercises: first,
+            ..Config::default()
+        };
+        let clock = FakeClock::new();
+        let mut state = State::new(config, clock.now());
+        let mut current = config;
+        // Breaks taken in a row with no settings change in between.
+        let mut run: Vec<usize> = Vec::new();
+        for (i, (gap, event)) in inputs.into_iter().enumerate() {
+            for (at, rotation) in &changes {
+                if *at == i {
+                    current = Config { exercises: *rotation, ..current };
+                    state = step(&state, &Event::ConfigChanged(current), clock.now()).0;
+                    run.clear();
+                }
+            }
+            prop_assert!(current.exercises.is_on(state.next_exercise()));
+            clock.advance(Duration::from_millis(gap));
+            let (next, effects) = step(&state, &event, clock.now());
+            for effect in &effects {
+                match *effect {
+                    Effect::StartBreak { exercise, .. } => {
+                        prop_assert!(current.exercises.is_on(exercise), "exercise {} is off", exercise);
+                        // Between changes, a new break uses the next exercise on.
+                        if let Some(&last) = run.last()
+                            && last != exercise
+                        {
+                            prop_assert_eq!(exercise, current.exercises.next_after(last));
+                        }
+                        run.push(exercise);
+                    }
+                    Effect::ShowWarning { exercise, .. } => {
+                        prop_assert!(current.exercises.is_on(exercise), "exercise {} is off", exercise);
+                    }
+                    _ => {}
+                }
+            }
+            state = next;
+        }
+    }
+
     #[test]
     fn snooze_succeeds_at_most_once_per_break(config in arb_config(), inputs in arb_inputs()) {
         let clock = FakeClock::new();

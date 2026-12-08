@@ -21,11 +21,11 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
-use sitless_core::settings::Settings;
+use sitless_core::settings::{ExerciseSetting, Settings};
 use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
     BreakKind, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock,
-    UserAction, Wall, exercise_for, step, tick_events,
+    UserAction, WALKING_BREAK, Wall, step, tick_events,
 };
 use store::Store;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -56,7 +56,7 @@ struct ViewState {
     break_kind: Option<&'static str>,
     exercise: Option<ExerciseView>,
     /// Name of the exercise the next break will use, for the warning.
-    next_exercise: &'static str,
+    next_exercise: String,
     paused: bool,
     /// Outside active hours or days.
     quiet: bool,
@@ -76,9 +76,9 @@ struct ViewState {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct ExerciseView {
-    name: &'static str,
-    why: &'static str,
-    steps: [&'static str; 3],
+    name: String,
+    why: String,
+    steps: Vec<String>,
     safety: &'static str,
 }
 
@@ -91,12 +91,15 @@ struct Engine {
     last_view: Option<ViewState>,
     /// Apps that hold a due break while in front (`meetings.apps`).
     meeting_apps: Vec<String>,
+    /// The exercise list (`exercises.list`); the engine's indices point here.
+    exercises: Vec<ExerciseSetting>,
 }
 
 impl Engine {
     /// `started` is false on first run: nothing counts down until the
     /// first-run screen's Start.
-    fn new(config: Config, meeting_apps: Vec<String>, started: bool) -> Self {
+    fn new(settings: &Settings, started: bool) -> Self {
+        let config = schedule(settings);
         let clock = SystemClock::new();
         let state = if started {
             State::new(config, clock.now())
@@ -108,7 +111,8 @@ impl Engine {
             state,
             break_total: None,
             last_view: None,
-            meeting_apps,
+            meeting_apps: settings.meetings.apps.clone(),
+            exercises: settings.exercises.list.clone(),
         }
     }
 
@@ -128,6 +132,28 @@ impl Engine {
         effects
     }
 
+    /// What a break of `kind` shows: the walking break for a long one,
+    /// exercise `index` of the user's list for a short one.
+    fn exercise(&self, kind: BreakKind, index: usize) -> Option<ExerciseView> {
+        let view = |name: &str, why: &str, steps: Vec<String>| ExerciseView {
+            name: name.to_string(),
+            why: why.to_string(),
+            steps,
+            safety: SAFETY_LINE,
+        };
+        match kind {
+            BreakKind::Long => Some(view(
+                WALKING_BREAK.name,
+                WALKING_BREAK.why,
+                WALKING_BREAK.steps.iter().map(|s| s.to_string()).collect(),
+            )),
+            BreakKind::Short => self
+                .exercises
+                .get(index)
+                .map(|e| view(&e.name, &e.why, e.steps.clone())),
+        }
+    }
+
     fn view(&self) -> ViewState {
         let now = self.clock.now();
         ViewState {
@@ -143,15 +169,10 @@ impl Engine {
                 .state
                 .current_break_kind()
                 .zip(self.state.current_exercise())
-                .map(|(kind, i)| exercise_for(kind, i))
-                .map(|e| ExerciseView {
-                    name: e.name,
-                    why: e.why,
-                    steps: e.steps,
-                    safety: SAFETY_LINE,
-                }),
-            next_exercise: exercise_for(self.state.next_break_kind(), self.state.next_exercise())
-                .name,
+                .and_then(|(kind, i)| self.exercise(kind, i)),
+            next_exercise: self
+                .exercise(self.state.next_break_kind(), self.state.next_exercise())
+                .map_or_else(String::new, |e| e.name),
             paused: self.state.is_paused(),
             quiet: self.state.is_quiet(),
             breaks_until_long: self.state.breaks_until_long(),
@@ -173,11 +194,6 @@ fn minutes_to_break(app: &AppHandle) -> Option<u64> {
 fn is_started(app: &AppHandle) -> bool {
     app.try_state::<Mutex<Engine>>()
         .is_some_and(|e| e.lock().expect("engine lock").state.is_started())
-}
-
-#[cfg(test)]
-fn exercise_name(index: usize) -> &'static str {
-    exercise_for(BreakKind::Short, index).name
 }
 
 /// Local wall time, for local days only (never for durations).
@@ -228,11 +244,12 @@ struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
 /// Use new settings from now on: the engine's schedule, the updater and
 /// start at login (the first-run screen sets that one when it finishes).
 fn use_settings(app: &AppHandle, settings: &Settings) {
-    app.state::<Mutex<Engine>>()
-        .lock()
-        .expect("engine lock")
-        .meeting_apps
-        .clone_from(&settings.meetings.apps);
+    {
+        let engine = app.state::<Mutex<Engine>>();
+        let mut engine = engine.lock().expect("engine lock");
+        engine.meeting_apps.clone_from(&settings.meetings.apps);
+        engine.exercises.clone_from(&settings.exercises.list);
+    }
     dispatch(app, Event::ConfigChanged(schedule(settings)));
     if is_started(app) {
         first_run::set_start_at_login(app, settings.general.start_at_login);
@@ -827,11 +844,7 @@ pub fn run() {
             }
             let started = store.first_run_done();
             let start_at_login = config.settings().general.start_at_login;
-            app.manage(Mutex::new(Engine::new(
-                schedule(config.settings()),
-                config.settings().meetings.apps.clone(),
-                started,
-            )));
+            app.manage(Mutex::new(Engine::new(config.settings(), started)));
             app.manage(Mutex::new(updates::Updates::new(
                 config.settings().general.check_for_updates,
             )));
@@ -887,7 +900,7 @@ mod tests {
             break_seconds_total: None,
             break_kind: None,
             exercise: None,
-            next_exercise: exercise_name(0),
+            next_exercise: "Stand and walk".into(),
             paused,
             quiet: false,
             breaks_until_long: None,
@@ -953,7 +966,7 @@ mod tests {
 
     #[test]
     fn tray_says_not_started_before_the_first_run_ends() {
-        let engine = Engine::new(Config::default(), Vec::new(), false);
+        let engine = Engine::new(&Settings::default(), false);
         let TrayLabels { title, status, .. } = tray_labels(&engine.view());
         assert_eq!(title, "Sitless");
         assert_eq!(status, "Not started yet");
@@ -961,8 +974,21 @@ mod tests {
 
     #[test]
     fn warning_names_the_real_next_exercise() {
-        let engine = Engine::new(Config::default(), Vec::new(), true);
+        let engine = Engine::new(&Settings::default(), true);
         assert_eq!(engine.view().next_exercise, "Stand and walk");
+    }
+
+    #[test]
+    fn breaks_show_the_users_exercises_and_skip_the_ones_turned_off() {
+        let mut settings = Settings::default();
+        settings.exercises.list[0].on = false;
+        settings.exercises.list[1].name = "Back bend".into();
+        let mut engine = Engine::new(&settings, true);
+        assert_eq!(engine.view().next_exercise, "Back bend");
+        engine.handle(Event::User(UserAction::TakeBreakNow));
+        let shown = engine.view().exercise.expect("a break is on");
+        assert_eq!(shown.name, "Back bend");
+        assert_eq!(shown.steps, settings.exercises.list[1].steps);
     }
 
     #[test]
@@ -974,12 +1000,13 @@ mod tests {
             }),
             ..Config::default()
         };
-        let mut engine = Engine::new(config, Vec::new(), true);
+        let mut engine = Engine::new(&Settings::default(), true);
+        engine.handle(Event::ConfigChanged(config));
         assert_eq!(engine.view().next_exercise, "Walking break");
         engine.handle(Event::User(UserAction::TakeBreakNow));
         let view = engine.view();
         assert_eq!(view.break_kind, Some("long"));
-        assert_eq!(view.exercise.map(|e| e.name), Some("Walking break"));
+        assert_eq!(view.exercise.map(|e| e.name).as_deref(), Some("Walking break"));
         assert_eq!(view.break_seconds_total, Some(600));
     }
 

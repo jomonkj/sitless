@@ -91,6 +91,72 @@ pub const BUILTIN_EXERCISES: [Exercise; 8] = [
     },
 ];
 
+/// Which exercises breaks use, in list order. At least one is on, and the
+/// list holds at most [`Rotation::MAX`] exercises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rotation {
+    len: u8,
+    /// Bit `i` set: exercise `i` is on.
+    on: u64,
+}
+
+impl Rotation {
+    /// Most exercises a rotation can hold.
+    pub const MAX: usize = 64;
+
+    /// `on[i]` says whether exercise `i` is on. `None` if none is on or
+    /// the list is longer than [`Rotation::MAX`].
+    pub fn new(on: &[bool]) -> Option<Self> {
+        if on.len() > Self::MAX || !on.contains(&true) {
+            return None;
+        }
+        let bits = on
+            .iter()
+            .enumerate()
+            .filter(|(_, on)| **on)
+            .fold(0u64, |bits, (i, _)| bits | 1 << i);
+        Some(Self {
+            len: on.len() as u8,
+            on: bits,
+        })
+    }
+
+    /// Number of exercises in the list, on or off.
+    pub fn len(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    /// Never true: a rotation has at least one exercise on.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    pub fn is_on(&self, index: usize) -> bool {
+        index < self.len() && self.on & (1 << index) != 0
+    }
+
+    /// `index` if that exercise is on, else the next one on, wrapping.
+    pub fn first_from(&self, index: usize) -> usize {
+        let len = self.len();
+        (0..len)
+            .map(|k| (index + k) % len)
+            .find(|&i| self.is_on(i))
+            .expect("a rotation has an exercise on")
+    }
+
+    /// The exercise on after `index`, wrapping.
+    pub fn next_after(&self, index: usize) -> usize {
+        self.first_from((index + 1) % self.len())
+    }
+}
+
+impl Default for Rotation {
+    /// All the built-in exercises, on.
+    fn default() -> Self {
+        Self::new(&[true; BUILTIN_EXERCISES.len()]).expect("built-ins are on")
+    }
+}
+
 /// Shown on a long break instead of an exercise.
 pub const WALKING_BREAK: Exercise = Exercise {
     name: "Walking break",

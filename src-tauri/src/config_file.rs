@@ -71,12 +71,13 @@ impl ConfigFile {
     }
 
     /// Use `settings` and write them to the file. Values out of range are
-    /// refused and nothing changes. App names are trimmed, as the file
-    /// parser does.
+    /// refused and nothing changes. App names and exercise texts are
+    /// trimmed, as the file parser does.
     pub fn save(&mut self, mut settings: Settings) -> Result<(), String> {
         for app in &mut settings.meetings.apps {
             *app = app.trim().to_string();
         }
+        settings.exercises = settings.exercises.trimmed();
         settings.validate().map_err(|e| e.to_string())?;
         self.write(&settings)
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
