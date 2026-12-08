@@ -135,6 +135,26 @@ fn arb_commented_file() -> impl Strategy<Value = (String, Vec<String>)> {
         })
 }
 
+/// `to` with an exercise list no shorter than `from`'s: `from`'s
+/// exercises, keeping their names, with the texts and on/off of `to`'s
+/// exercise at the same place, then `to`'s other exercises.
+fn keep_exercises(from: Settings, mut to: Settings) -> Settings {
+    let theirs = std::mem::take(&mut to.exercises.list);
+    let mut list = from.exercises.list;
+    for (i, ex) in theirs.into_iter().enumerate() {
+        if let Some(mine) = list.get_mut(i) {
+            *mine = ExerciseSetting {
+                name: mine.name.clone(),
+                ..ex
+            };
+        } else if !list.iter().any(|o| o.name.eq_ignore_ascii_case(&ex.name)) {
+            list.push(ex);
+        }
+    }
+    to.exercises.list = list;
+    to
+}
+
 /// A valid file with some bytes deleted, replaced or inserted: closer to
 /// a real bad edit than random text.
 fn arb_damaged_file() -> impl Strategy<Value = String> {
@@ -192,6 +212,9 @@ proptest! {
         (file, mine) in arb_commented_file(),
         to in arb_settings(),
     ) {
+        // Comments inside an exercise the user deletes go with it, so
+        // here the save edits, turns on or off and adds exercises only.
+        let to = keep_exercises(parse(&file).expect("encoded file"), to);
         let text = update(&file, &to);
         prop_assert_eq!(parse(&text), Ok(to.clone()));
         for comment in &mine {

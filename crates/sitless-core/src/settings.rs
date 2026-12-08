@@ -1307,6 +1307,13 @@ fn merge_table(
             }
             continue;
         };
+        if let (Some(old_list), Some(new_list)) = (
+            old_item.as_array_of_tables_mut(),
+            new_item.as_array_of_tables(),
+        ) {
+            merge_array_of_tables(old_list, new_list);
+            continue;
+        }
         match (old_item.is_table_like(), new_item.as_table_like()) {
             (true, Some(new_table)) => {
                 let is_inline = inline || old_item.is_inline_table();
@@ -1328,8 +1335,33 @@ fn merge_table(
     }
 }
 
+/// Make the `[[...]]` tables of `old` (such as `[[exercises.list]]`) hold
+/// those of `new`, one by one, so each keeps its comments; extra ones in
+/// `old` go, extra ones in `new` are added after the last one.
+fn merge_array_of_tables(old: &mut toml_edit::ArrayOfTables, new: &toml_edit::ArrayOfTables) {
+    while old.len() > new.len() {
+        old.remove(old.len() - 1);
+    }
+    for (i, new_table) in new.iter().enumerate() {
+        if let Some(old_table) = old.get_mut(i) {
+            merge_table(old_table, new_table, None, false);
+        } else {
+            let after = old.iter().last().and_then(|t| t.position());
+            let mut table = new_table.clone();
+            table.set_position(after);
+            old.push(table);
+        }
+    }
+}
+
 /// Equal as TOML, whatever the formatting.
 fn same_item(a: &toml_edit::Item, b: &toml_edit::Item) -> bool {
+    if let (Some(a), Some(b)) = (a.as_array_of_tables(), b.as_array_of_tables()) {
+        return a.len() == b.len()
+            && a.iter().zip(b.iter()).all(|(a, b)| {
+                same_item(&toml_edit::Item::Table(a.clone()), &toml_edit::Item::Table(b.clone()))
+            });
+    }
     match (a.as_table_like(), b.as_table_like()) {
         (Some(a), Some(b)) => {
             a.len() == b.len()

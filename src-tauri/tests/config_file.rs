@@ -207,3 +207,47 @@ fn save_refuses_turning_off_every_exercise() {
     assert_eq!(file.save(s), Err("keep at least 1 exercise on".into()));
     assert_eq!(*file.settings(), Settings::default());
 }
+
+#[test]
+fn a_settings_save_keeps_the_users_own_exercises_and_their_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mine = "# My own notes about Sitless.\n\n\
+                [breaks]\n\
+                sitting_time = 45\n\n\
+                [exercises]\n\
+                # From my physio, March.\n\n\
+                [[exercises.list]]\n\
+                name = \"Pelvic tilt\"\n\
+                why = \"Eases the lower back.\"\n\
+                steps = [\"Flatten your back on a wall.\", \"Hold 5 seconds.\"]\n\
+                on = true # every break\n\n\
+                [[exercises.list]]\n\
+                name = \"Knee hug\"\n\
+                why = \"Stretches the lower back.\"\n\
+                steps = [\"Sit back.\", \"Hug one knee to your chest.\"]\n\
+                on = false # too sore for now\n";
+    fs::write(&path, mine).unwrap();
+    let mut file = ConfigFile::open(path.clone());
+    assert_eq!(file.error(), None);
+    let mut s = file.settings().clone();
+    s.sound_and_keys.volume = 40;
+    file.save(s).unwrap();
+
+    let text = fs::read_to_string(&path).unwrap();
+    for kept in [
+        "# My own notes about Sitless.\n",
+        "# From my physio, March.\n",
+        "name = \"Pelvic tilt\"\n",
+        "on = true # every break\n",
+        "name = \"Knee hug\"\n",
+        "on = false # too sore for now\n",
+    ] {
+        assert!(text.contains(kept), "lost {kept:?} in:\n{text}");
+    }
+    assert!(text.contains("volume = 40"), "{text}");
+    let again = ConfigFile::open(path);
+    let list = &again.settings().exercises.list;
+    let names: Vec<(&str, bool)> = list.iter().map(|e| (e.name.as_str(), e.on)).collect();
+    assert_eq!(names, [("Pelvic tilt", true), ("Knee hug", false)]);
+}
