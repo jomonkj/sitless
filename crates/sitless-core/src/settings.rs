@@ -138,8 +138,12 @@ impl Settings {
         check("sitting_time", SITTING_TIME, b.sitting_time.into(), None)?;
         check("break_time", BREAK_TIME, b.break_time.into(), None)?;
         check("idle_time", IDLE_TIME, b.idle_time.into(), None)?;
-        let names: Vec<(&str, Option<Range<usize>>)> =
-            self.meetings.apps.iter().map(|a| (a.as_str(), None)).collect();
+        let names: Vec<(&str, Option<Range<usize>>)> = self
+            .meetings
+            .apps
+            .iter()
+            .map(|a| (a.as_str(), None))
+            .collect();
         check_apps("", &names, None)?;
         Ok(())
     }

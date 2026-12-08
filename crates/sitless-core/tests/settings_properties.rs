@@ -125,7 +125,10 @@ fn a_fixed_file_clears_the_error() {
     assert!(live.error().is_some());
     let mut fixed = Settings::default();
     fixed.breaks.idle_time = 5;
-    assert_eq!(live.reload("breaks.idle_time = 5"), Reload::Changed(fixed.clone()));
+    assert_eq!(
+        live.reload("breaks.idle_time = 5"),
+        Reload::Changed(fixed.clone())
+    );
     assert_eq!(live.error(), None);
     assert_eq!(*live.settings(), fixed);
 }

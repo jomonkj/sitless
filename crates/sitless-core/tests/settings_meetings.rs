@@ -63,7 +63,10 @@ fn a_repeated_name_is_refused_whatever_its_case() {
 fn a_very_long_name_is_refused() {
     let long = "x".repeat(81);
     let e = parse(&format!("meetings.apps = [\"{long}\"]")).unwrap_err();
-    assert_eq!(e.message, "an app name in apps is longer than 80 characters");
+    assert_eq!(
+        e.message,
+        "an app name in apps is longer than 80 characters"
+    );
 }
 
 #[test]

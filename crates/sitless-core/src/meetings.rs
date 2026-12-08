@@ -65,7 +65,9 @@ pub fn is_meeting_app(apps: &[String], name: &str, bundle_id: Option<&str>) -> b
     let same_name = |a: &str| !name.is_empty() && a.trim().eq_ignore_ascii_case(name);
     let same_id = |a: &str| bundle_id.is_some_and(|id| a.trim() == id);
     apps.iter().any(|entry| {
-        let known = KNOWN.iter().find(|k| k.entry.eq_ignore_ascii_case(entry.trim()));
+        let known = KNOWN
+            .iter()
+            .find(|k| k.entry.eq_ignore_ascii_case(entry.trim()));
         same_name(entry)
             || same_id(entry)
             || known.is_some_and(|k| {

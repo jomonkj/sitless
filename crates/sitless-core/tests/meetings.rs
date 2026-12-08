@@ -120,7 +120,10 @@ fn a_warning_already_up_hides_when_a_meeting_comes_to_the_front() {
     let clock = FakeClock::new();
     let state = State::new(Config::default(), clock.now());
     let (state, effects) = tick_for(&clock, state, secs(29 * MIN + 30));
-    assert!(matches!(effects[..], [Effect::ShowWarning { .. }]), "{effects:?}");
+    assert!(
+        matches!(effects[..], [Effect::ShowWarning { .. }]),
+        "{effects:?}"
+    );
     let (state, effects) = step(&state, &in_meeting(), clock.now());
     assert_eq!(effects, vec![Effect::HideWarning]);
     let (_, effects) = tick_for(&clock, state, secs(1));
@@ -136,7 +139,10 @@ fn leaving_the_meeting_before_the_break_is_due_brings_the_warning_back() {
     assert!(effects.is_empty(), "{effects:?}");
     let (state, _) = step(&state, &plain_app(), clock.now());
     let (_, effects) = tick_for(&clock, state, secs(1));
-    assert!(matches!(effects[..], [Effect::ShowWarning { .. }]), "{effects:?}");
+    assert!(
+        matches!(effects[..], [Effect::ShowWarning { .. }]),
+        "{effects:?}"
+    );
 }
 
 #[test]
