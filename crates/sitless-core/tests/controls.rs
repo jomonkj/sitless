@@ -1,0 +1,75 @@
+//! Break controls: the warning before a break, snooze, skip, take a break
+//! now, pause for an hour, and the sounds. Driven only through `step`.
+
+use std::time::Duration;
+
+use sitless_core::{
+    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, UserAction, step,
+};
+
+const MIN: u64 = 60;
+
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+fn user(action: UserAction) -> Event {
+    Event::User(action)
+}
+
+/// A fresh engine with the default schedule and a clock at zero.
+fn start() -> (FakeClock, State) {
+    let clock = FakeClock::new();
+    let state = State::new(Config::default(), clock.now());
+    (clock, state)
+}
+
+/// Advance the clock and send one tick.
+fn tick_after(clock: &FakeClock, state: &State, by: Duration) -> (State, Vec<Effect>) {
+    clock.advance(by);
+    step(state, &Event::Tick, clock.now())
+}
+
+#[test]
+fn warning_shows_60_seconds_before_the_break() {
+    let (clock, state) = start();
+    let (state, effects) = tick_after(&clock, &state, secs(29 * MIN - 1));
+    assert!(effects.is_empty());
+    let (_, effects) = tick_after(&clock, &state, secs(1));
+    assert_eq!(effects, vec![Effect::ShowWarning { starts_in: secs(60) }]);
+}
+
+#[test]
+fn warning_shows_once_per_break() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN));
+    let (_, effects) = tick_after(&clock, &state, secs(1));
+    assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn ok_hides_the_warning_and_keeps_the_break_time() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN));
+    let (state, effects) = step(&state, &user(UserAction::DismissWarning), clock.now());
+    assert_eq!(effects, vec![Effect::HideWarning]);
+    let (_, effects) = tick_after(&clock, &state, secs(60));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. })),
+        "break still starts on time: {effects:?}"
+    );
+}
+
+#[test]
+fn warning_can_be_turned_off() {
+    let clock = FakeClock::new();
+    let config = Config {
+        warning: None,
+        ..Config::default()
+    };
+    let state = State::new(config, clock.now());
+    let (_, effects) = tick_after(&clock, &state, secs(29 * MIN + 30));
+    assert!(effects.is_empty(), "{effects:?}");
+}

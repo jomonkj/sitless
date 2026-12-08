@@ -51,7 +51,12 @@ fn no_break_one_second_before_time() {
     let state = State::new(Config::default(), clock.now());
     clock.advance(secs(30 * MIN - 1));
     let (state, effects) = step(&state, &Event::Tick, clock.now());
-    assert!(effects.is_empty());
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. })),
+        "{effects:?}"
+    );
     assert_eq!(state.minutes_to_break(clock.now()), Some(1));
     assert_eq!(state.break_seconds_left(clock.now()), None);
 }

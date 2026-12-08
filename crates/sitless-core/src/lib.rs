@@ -15,6 +15,8 @@ pub use clock::{Clock, FakeClock, Mono, SystemClock};
 pub struct Config {
     pub sitting: Duration,
     pub short_break: Duration,
+    /// How long before a break the warning appears; `None` turns it off.
+    pub warning: Option<Duration>,
 }
 
 impl Default for Config {
@@ -22,6 +24,7 @@ impl Default for Config {
         Self {
             sitting: Duration::from_secs(30 * 60),
             short_break: Duration::from_secs(2 * 60),
+            warning: Some(Duration::from_secs(60)),
         }
     }
 }
@@ -31,7 +34,20 @@ impl Default for Config {
 pub enum Event {
     /// Time passed; sent by the shell about once a second.
     Tick,
+    /// The user pressed a button, a tray item or a shortcut.
+    User(UserAction),
 }
+
+/// Things the user can ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserAction {
+    /// **OK** on the warning: hide it, keep the break time.
+    DismissWarning,
+}
+
+/// Sounds the shell can play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sound {}
 
 /// Kind of break. Only short breaks exist so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +58,10 @@ pub enum BreakKind {
 /// Work the shell must do after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// Show the notice that a break starts in `starts_in`.
+    ShowWarning { starts_in: Duration },
+    /// Hide the warning notice.
+    HideWarning,
     /// Open the pause window and count down `duration`.
     StartBreak { kind: BreakKind, duration: Duration },
     /// Close the pause window.
@@ -57,7 +77,7 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    Sitting { break_due: Mono },
+    Sitting { break_due: Mono, warned: bool },
     OnBreak { kind: BreakKind, ends: Mono },
 }
 
@@ -74,6 +94,7 @@ impl State {
             config,
             phase: Phase::Sitting {
                 break_due: now + config.sitting,
+                warned: false,
             },
         }
     }
@@ -81,7 +102,7 @@ impl State {
     /// Whole minutes (rounded up) until the next break, or `None` during a break.
     pub fn minutes_to_break(&self, now: Mono) -> Option<u64> {
         match self.phase {
-            Phase::Sitting { break_due } => {
+            Phase::Sitting { break_due, .. } => {
                 Some(ceil_secs(break_due.saturating_since(now)).div_ceil(60))
             }
             Phase::OnBreak { .. } => None,
@@ -105,6 +126,7 @@ fn ceil_secs(d: Duration) -> u64 {
 pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
     match event {
         Event::Tick => tick(state, now),
+        Event::User(UserAction::DismissWarning) => (*state, vec![Effect::HideWarning]),
     }
 }
 
@@ -112,7 +134,7 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     let mut effects = Vec::new();
     match state.phase {
-        Phase::Sitting { break_due } if now >= break_due => {
+        Phase::Sitting { break_due, .. } if now >= break_due => {
             let kind = BreakKind::Short;
             let duration = state.config.short_break;
             next.phase = Phase::OnBreak {
@@ -121,9 +143,26 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
             };
             effects.push(Effect::StartBreak { kind, duration });
         }
+        Phase::Sitting {
+            break_due,
+            warned: false,
+        } => {
+            if let Some(lead) = state.config.warning
+                && now + lead >= break_due
+            {
+                next.phase = Phase::Sitting {
+                    break_due,
+                    warned: true,
+                };
+                effects.push(Effect::ShowWarning {
+                    starts_in: break_due.saturating_since(now),
+                });
+            }
+        }
         Phase::OnBreak { ends, .. } if now >= ends => {
             next.phase = Phase::Sitting {
                 break_due: now + state.config.sitting,
+                warned: false,
             };
             effects.push(Effect::EndBreak {
                 outcome: Outcome::Taken,
