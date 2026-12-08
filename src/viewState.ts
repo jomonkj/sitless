@@ -14,6 +14,8 @@ export interface ViewState {
   /** Name of the exercise the next break will use. */
   nextExercise: string;
   paused: boolean;
+  /** The break is due and waits for a meeting or full-screen app to leave the front. */
+  afterMeeting: boolean;
   /** This break was snoozed once already, so Snooze is spent. */
   snoozeUsed: boolean;
   /** Skip break was pressed once; the next press skips. */

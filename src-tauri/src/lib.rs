@@ -55,6 +55,9 @@ struct ViewState {
     /// Name of the exercise the next break will use, for the warning.
     next_exercise: &'static str,
     paused: bool,
+    /// The break is due and waits for a meeting or full-screen app to
+    /// leave the front.
+    after_meeting: bool,
     snooze_used: bool,
     skip_armed: bool,
 }
@@ -76,10 +79,12 @@ struct Engine {
     break_total: Option<u64>,
     /// Last view sent, so the UI and tray are only updated on change.
     last_view: Option<ViewState>,
+    /// Apps that hold a due break while in front (`meetings.apps`).
+    meeting_apps: Vec<String>,
 }
 
 impl Engine {
-    fn new(config: Config) -> Self {
+    fn new(config: Config, meeting_apps: Vec<String>) -> Self {
         let clock = SystemClock::new();
         let state = State::new(config, clock.now());
         Self {
@@ -87,6 +92,7 @@ impl Engine {
             state,
             break_total: None,
             last_view: None,
+            meeting_apps,
         }
     }
 
@@ -125,6 +131,7 @@ impl Engine {
                 }),
             next_exercise: exercise_name(self.state.next_exercise()),
             paused: self.state.is_paused(),
+            after_meeting: self.state.waiting_for_app(now),
             snooze_used: self.state.snooze_used(),
             skip_armed: self.state.skip_armed(),
         }
@@ -182,6 +189,11 @@ struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
 
 /// Use new settings from now on: the engine's schedule and the updater.
 fn use_settings(app: &AppHandle, settings: &Settings) {
+    app.state::<Mutex<Engine>>()
+        .lock()
+        .expect("engine lock")
+        .meeting_apps
+        .clone_from(&settings.meetings.apps);
     dispatch(app, Event::ConfigChanged(schedule(settings)));
     let on = settings.general.check_for_updates;
     if updates::is_enabled(app) != on {
@@ -215,6 +227,10 @@ fn tray_labels(view: &ViewState) -> (String, String, &'static str) {
     };
     let (title, status) = match (view.paused, view.minutes_to_break) {
         (true, _) => ("Paused".to_string(), "Reminders paused".to_string()),
+        (false, _) if view.after_meeting => (
+            "After meeting".to_string(),
+            "Break starts when you leave the meeting or full-screen app".to_string(),
+        ),
         (false, Some(m)) => (m.to_string(), format!("Next break in {m} min")),
         (false, None) => ("Break".to_string(), "On a break".to_string()),
     };
@@ -518,7 +534,13 @@ fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
         loop {
             interval.tick().await;
             sitting.tick(&app, was_sitting);
-            dispatch_all(&app, tick_events(&mut *platform));
+            let apps = app
+                .state::<Mutex<Engine>>()
+                .lock()
+                .expect("engine lock")
+                .meeting_apps
+                .clone();
+            dispatch_all(&app, tick_events(&mut *platform, &apps));
             was_sitting = {
                 let engine = app.state::<Mutex<Engine>>();
                 let engine = engine.lock().expect("engine lock");
@@ -717,7 +739,10 @@ pub fn run() {
             let dir = data_dir(app.handle())?;
             let config_path = dir.join(settings::FILE_NAME);
             let config = settings::open_file(config_path.clone());
-            app.manage(Mutex::new(Engine::new(schedule(config.settings()))));
+            app.manage(Mutex::new(Engine::new(
+                schedule(config.settings()),
+                config.settings().meetings.apps.clone(),
+            )));
             app.manage(Mutex::new(updates::Updates::new(
                 config.settings().general.check_for_updates,
             )));
@@ -773,6 +798,7 @@ mod tests {
             exercise: None,
             next_exercise: exercise_name(0),
             paused,
+            after_meeting: false,
             snooze_used: false,
             skip_armed: false,
         }
@@ -795,8 +821,20 @@ mod tests {
     }
 
     #[test]
+    fn tray_shows_after_meeting_while_a_due_break_waits() {
+        let mut v = view(Some(0), false);
+        v.after_meeting = true;
+        let (title, status, _) = tray_labels(&v);
+        assert_eq!(title, "After meeting");
+        assert_eq!(
+            status,
+            "Break starts when you leave the meeting or full-screen app"
+        );
+    }
+
+    #[test]
     fn warning_names_the_real_next_exercise() {
-        let engine = Engine::new(Config::default());
+        let engine = Engine::new(Config::default(), Vec::new());
         assert_eq!(engine.view().next_exercise, "Stand and walk");
     }
 

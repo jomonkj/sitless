@@ -9,15 +9,18 @@ import {
   SITTING_TIME,
   type Settings,
   type SettingsView,
+  addApp,
   describeError,
+  removeApp,
   stepValue,
   useSettings,
 } from "./settings";
 
-type Tab = "breaks" | "general" | "data";
+type Tab = "breaks" | "meetings" | "general" | "data";
 
 const TABS: [Tab, string][] = [
   ["breaks", "Breaks"],
+  ["meetings", "Meetings"],
   ["general", "General"],
   ["data", "Data and config"],
 ];
@@ -123,6 +126,125 @@ function BreaksSection({ s, update }: { s: Settings; update: (s: Settings) => vo
         limits={IDLE_TIME}
         onChange={set("idle_time")}
       />
+    </>
+  );
+}
+
+function MeetingsSection({ s, update }: { s: Settings; update: (s: Settings) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const apps = s.meetings.apps;
+  const setApps = (list: string[]) => update({ ...s, meetings: { ...s.meetings, apps: list } });
+
+  useEffect(() => {
+    if (adding) input.current?.focus();
+  }, [adding]);
+
+  const close = () => {
+    setAdding(false);
+    setName("");
+    setError("");
+    // Back to the button that opened the field, for keyboard users.
+    window.setTimeout(() => addButton.current?.focus(), 0);
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const result = addApp(apps, name);
+    if ("error" in result) {
+      setError(result.error);
+      return;
+    }
+    setApps(result.apps);
+    close();
+  };
+
+  return (
+    <>
+      <Switch
+        label="Wait during full-screen apps"
+        help="No break while a video, slide show or game fills the screen."
+        on={s.meetings.wait_during_fullscreen}
+        onChange={(on) =>
+          update({ ...s, meetings: { ...s.meetings, wait_during_fullscreen: on } })
+        }
+      />
+      <div className="block apps-block">
+        <div className="row-label" id="apps-label">
+          Wait while these apps are in front
+        </div>
+        <ul className="chips" aria-labelledby="apps-label">
+          {apps.map((a) => (
+            <li key={a} className="chip">
+              {a}
+              <button
+                type="button"
+                aria-label={`Remove ${a}`}
+                onClick={() => setApps(removeApp(apps, a))}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                </svg>
+              </button>
+            </li>
+          ))}
+          {!adding && (
+            <li>
+              <button
+                ref={addButton}
+                type="button"
+                className="chip-add"
+                onClick={() => setAdding(true)}
+              >
+                + Add app
+              </button>
+            </li>
+          )}
+        </ul>
+        {adding && (
+          <form className="add-app" onSubmit={submit}>
+            <label htmlFor="app-name" className="row-help">
+              The app's name as macOS shows it, such as Webex
+            </label>
+            <div className="add-app-row">
+              <input
+                id="app-name"
+                ref={input}
+                value={name}
+                maxLength={200}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={error !== ""}
+                aria-describedby={error ? "app-name-error" : undefined}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") close();
+                }}
+              />
+              <button type="submit" className="secondary">
+                Add
+              </button>
+              <button type="button" className="secondary" onClick={close}>
+                Cancel
+              </button>
+            </div>
+            {error && (
+              <div id="app-name-error" className="field-error" role="alert">
+                {error}
+              </div>
+            )}
+          </form>
+        )}
+        <div className="row-help">
+          The break waits until you leave the app. Sitless does not use your camera or microphone.
+        </div>
+      </div>
     </>
   );
 }
@@ -255,6 +377,7 @@ export default function SettingsWindow() {
             </div>
           )}
           {view && tab === "breaks" && <BreaksSection s={view.settings} update={update} />}
+          {view && tab === "meetings" && <MeetingsSection s={view.settings} update={update} />}
           {view && tab === "general" && <GeneralSection s={view.settings} update={update} />}
           {view && tab === "data" && <DataSection view={view} onImported={setView} toast={toast} />}
         </main>

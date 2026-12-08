@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::Event;
+use crate::meetings::is_meeting_app;
 
 /// Notifications the OS pushes when the user leaves or comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,17 @@ impl From<SystemEvent> for Event {
     }
 }
 
+/// The app in front, as the OS reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrontApp {
+    /// The app's own name, such as "zoom.us".
+    pub name: String,
+    /// The app's id, such as "us.zoom.xos", where the OS has one.
+    pub bundle_id: Option<String>,
+    /// One of its windows fills a screen.
+    pub fullscreen: bool,
+}
+
 /// One operating system adapter.
 pub trait Platform {
     /// Time since the last keyboard or mouse input, if the OS reports it.
@@ -33,16 +45,23 @@ pub trait Platform {
     /// Sleep, wake, lock and unlock notifications received since the last
     /// call, oldest first.
     fn drain_events(&mut self) -> Vec<SystemEvent>;
+    /// The app in front now, or `None` if this OS adapter cannot tell.
+    fn front_app(&self) -> Option<FrontApp>;
 }
 
 /// The engine events for one scheduler tick, in order: pushed OS
-/// notifications, then the idle time, then `Tick`.
-pub fn tick_events<P: Platform + ?Sized>(platform: &mut P) -> Vec<Event> {
+/// notifications, then the front app (checked against the meeting list
+/// `apps`), then the idle time, then `Tick`.
+pub fn tick_events<P: Platform + ?Sized>(platform: &mut P, apps: &[String]) -> Vec<Event> {
     let mut events: Vec<Event> = platform
         .drain_events()
         .into_iter()
         .map(Event::from)
         .collect();
+    events.extend(platform.front_app().map(|front| Event::FrontApp {
+        meeting: is_meeting_app(apps, &front.name, front.bundle_id.as_deref()),
+        fullscreen: front.fullscreen,
+    }));
     events.extend(platform.idle().map(Event::IdleFor));
     events.push(Event::Tick);
     events
@@ -53,6 +72,7 @@ pub fn tick_events<P: Platform + ?Sized>(platform: &mut P) -> Vec<Event> {
 pub struct FakePlatform {
     idle: Option<Duration>,
     queued: VecDeque<SystemEvent>,
+    front: Option<FrontApp>,
 }
 
 impl FakePlatform {
@@ -62,6 +82,10 @@ impl FakePlatform {
 
     pub fn set_idle(&mut self, idle: Option<Duration>) {
         self.idle = idle;
+    }
+
+    pub fn set_front(&mut self, front: Option<FrontApp>) {
+        self.front = front;
     }
 
     pub fn push(&mut self, event: SystemEvent) {
@@ -76,5 +100,9 @@ impl Platform for FakePlatform {
 
     fn drain_events(&mut self) -> Vec<SystemEvent> {
         self.queued.drain(..).collect()
+    }
+
+    fn front_app(&self) -> Option<FrontApp> {
+        self.front.clone()
     }
 }

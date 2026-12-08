@@ -33,7 +33,7 @@ pub struct SettingsView {
 
 fn view(file: &ConfigFile) -> SettingsView {
     SettingsView {
-        settings: *file.settings(),
+        settings: file.settings().clone(),
         error: file.error().cloned(),
         path: file.path().display().to_string(),
     }
@@ -145,11 +145,11 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<SettingsView,
     let changed = {
         let file = app.state::<Mutex<ConfigFile>>();
         let mut file = file.lock().expect("config lock");
-        let changed = *file.settings() != settings;
+        let before = file.settings().clone();
         file.save(settings)?;
-        changed
+        (*file.settings() != before).then(|| file.settings().clone())
     };
-    apply(&app, changed.then_some(settings));
+    apply(&app, changed);
     Ok(current_view(&app))
 }
 
@@ -158,20 +158,21 @@ pub fn set_check_for_updates(app: &AppHandle, on: bool) {
     let result = {
         let file = app.state::<Mutex<ConfigFile>>();
         let mut file = file.lock().expect("config lock");
-        let mut settings = *file.settings();
+        let mut settings = file.settings().clone();
         settings.general.check_for_updates = on;
-        file.save(settings).map(|()| settings)
+        file.save(settings).map(|()| file.settings().clone())
     };
     match result {
         Ok(settings) => apply(app, Some(settings)),
         Err(e) => {
             eprintln!("sitless: could not save check_for_updates: {e}");
             // Still follow the user's choice for this run.
-            let mut settings = *app
+            let mut settings = app
                 .state::<Mutex<ConfigFile>>()
                 .lock()
                 .expect("config lock")
-                .settings();
+                .settings()
+                .clone();
             settings.general.check_for_updates = on;
             crate::use_settings(app, &settings);
         }

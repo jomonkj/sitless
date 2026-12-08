@@ -1,5 +1,6 @@
 //! Operating system adapters for the engine's `Platform` trait.
-//! macOS is real; Windows and Linux report nothing until their ticket.
+//! macOS is real; Windows and Linux report nothing until their ticket
+//! (no front app either, so breaks are never held there yet).
 
 use sitless_core::Platform;
 
@@ -18,6 +19,10 @@ impl Platform for Unsupported {
 
     fn drain_events(&mut self) -> Vec<sitless_core::SystemEvent> {
         Vec::new()
+    }
+
+    fn front_app(&self) -> Option<sitless_core::FrontApp> {
+        None
     }
 }
 
