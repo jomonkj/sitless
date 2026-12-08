@@ -20,6 +20,12 @@ export interface Settings {
     /** Monday first. */
     active_days: boolean[];
   };
+  meetings: {
+    /** No break while a video, slide show or game fills the screen. */
+    wait_during_fullscreen: boolean;
+    /** No break while one of these apps is in front. */
+    apps: string[];
+  };
   general: {
     check_for_updates: boolean;
   };
@@ -73,6 +79,25 @@ export function startTimeLimits(end: number): Limits {
 /** End time moves by an hour and stays at least an hour after `start`. */
 export function endTimeLimits(start: number): Limits {
   return { min: start + HOUR, max: DAY, step: HOUR };
+}
+
+/** Same limits as sitless-core's settings module. */
+export const MAX_APPS = 50;
+export const MAX_APP_NAME = 80;
+
+/** The meeting list with `name` added, or why it cannot be. */
+export function addApp(apps: string[], name: string): { apps: string[] } | { error: string } {
+  const trimmed = name.trim();
+  if (trimmed === "") return { error: "Type the app's name." };
+  if ([...trimmed].length > MAX_APP_NAME) return { error: `Use ${MAX_APP_NAME} characters or fewer.` };
+  const same = apps.find((a) => a.toLowerCase() === trimmed.toLowerCase());
+  if (same !== undefined) return { error: `${same} is already on the list.` };
+  if (apps.length >= MAX_APPS) return { error: `The list can hold ${MAX_APPS} apps.` };
+  return { apps: [...apps, trimmed] };
+}
+
+export function removeApp(apps: string[], name: string): string[] {
+  return apps.filter((a) => a !== name);
 }
 
 export function stepValue(value: number, limits: Limits, direction: 1 | -1): number {

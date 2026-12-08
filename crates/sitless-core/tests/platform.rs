@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use sitless_core::{
-    Clock, Config, Effect, Event, FakeClock, FakePlatform, State, SystemEvent, step, tick_events,
+    Clock, Config, Effect, Event, FakeClock, FakePlatform, FrontApp, State, SystemEvent, step,
+    tick_events,
 };
 
 const MIN: u64 = 60;
@@ -17,7 +18,7 @@ fn secs(s: u64) -> Duration {
 fn run_tick(state: State, platform: &mut FakePlatform, clock: &FakeClock) -> (State, Vec<Effect>) {
     let mut state = state;
     let mut all = Vec::new();
-    for event in tick_events(platform) {
+    for event in tick_events(platform, &[]) {
         let (next, effects) = step(&state, &event, clock.now());
         state = next;
         all.extend(effects);
@@ -32,7 +33,7 @@ fn a_tick_sends_platform_events_then_idle_then_tick() {
     platform.push(SystemEvent::Lock);
     platform.push(SystemEvent::Unlock);
     assert_eq!(
-        tick_events(&mut platform),
+        tick_events(&mut platform, &[]),
         vec![
             Event::Lock,
             Event::Unlock,
@@ -42,7 +43,7 @@ fn a_tick_sends_platform_events_then_idle_then_tick() {
     );
     // Pushed events are delivered once.
     assert_eq!(
-        tick_events(&mut platform),
+        tick_events(&mut platform, &[]),
         vec![Event::IdleFor(secs(5)), Event::Tick]
     );
 }
@@ -50,7 +51,7 @@ fn a_tick_sends_platform_events_then_idle_then_tick() {
 #[test]
 fn without_idle_time_only_tick_is_sent() {
     let mut platform = FakePlatform::new();
-    assert_eq!(tick_events(&mut platform), vec![Event::Tick]);
+    assert_eq!(tick_events(&mut platform, &[]), vec![Event::Tick]);
 }
 
 #[test]
@@ -94,4 +95,41 @@ fn walking_away_without_locking_counts_as_a_break() {
     let (state, effects) = run_tick(state, &mut platform, &clock);
     assert!(effects.is_empty());
     assert_eq!(state.minutes_to_break(clock.now()), Some(30));
+}
+
+#[test]
+fn the_front_app_is_sent_before_idle_and_tick() {
+    let mut platform = FakePlatform::new();
+    platform.set_front(Some(FrontApp {
+        name: "zoom.us".into(),
+        bundle_id: Some("us.zoom.xos".into()),
+        fullscreen: true,
+    }));
+    platform.set_idle(Some(secs(1)));
+    let apps = vec!["Zoom".to_string()];
+    assert_eq!(
+        tick_events(&mut platform, &apps),
+        vec![
+            Event::FrontApp {
+                meeting: true,
+                fullscreen: true
+            },
+            Event::IdleFor(secs(1)),
+            Event::Tick
+        ]
+    );
+    assert_eq!(
+        tick_events(&mut platform, &[])[0],
+        Event::FrontApp {
+            meeting: false,
+            fullscreen: true
+        }
+    );
+}
+
+#[test]
+fn a_platform_that_cannot_see_the_front_app_sends_no_front_app_event() {
+    let mut platform = FakePlatform::new();
+    platform.set_front(None);
+    assert_eq!(tick_events(&mut platform, &[]), vec![Event::Tick]);
 }

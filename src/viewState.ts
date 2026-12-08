@@ -20,6 +20,8 @@ export interface ViewState {
   quiet: boolean;
   /** Short breaks before the long one; 0 when the next is long, null when off. */
   breaksUntilLong: number | null;
+  /** The break is due and waits for a meeting or full-screen app to leave the front. */
+  afterMeeting: boolean;
   /** This break was snoozed once already, so Snooze is spent. */
   snoozeUsed: boolean;
   /** Skip break was pressed once; the next press skips. */

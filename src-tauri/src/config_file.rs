@@ -34,7 +34,7 @@ impl ConfigFile {
                 file.last_text = Some(text);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if let Err(e) = file.write(Settings::default()) {
+                if let Err(e) = file.write(&Settings::default()) {
                     eprintln!("sitless: could not create {}: {e}", file.path.display());
                 }
             }
@@ -71,17 +71,21 @@ impl ConfigFile {
     }
 
     /// Use `settings` and write them to the file. Values out of range are
-    /// refused and nothing changes.
-    pub fn save(&mut self, settings: Settings) -> Result<(), String> {
+    /// refused and nothing changes. App names are trimmed, as the file
+    /// parser does.
+    pub fn save(&mut self, mut settings: Settings) -> Result<(), String> {
+        for app in &mut settings.meetings.apps {
+            *app = app.trim().to_string();
+        }
         settings.validate().map_err(|e| e.to_string())?;
-        self.write(settings)
+        self.write(&settings)
             .map_err(|e| format!("could not save {}: {e}", self.path.display()))?;
         self.active.replace(settings);
         Ok(())
     }
 
-    fn write(&mut self, settings: Settings) -> io::Result<()> {
-        let text = settings::encode(&settings);
+    fn write(&mut self, settings: &Settings) -> io::Result<()> {
+        let text = settings::encode(settings);
         write_atomic(&self.path, text.as_bytes())?;
         self.last_text = Some(text);
         Ok(())
@@ -100,7 +104,7 @@ impl ConfigFile {
         let settings = settings::parse(&text)
             .map_err(|e| format!("{} was not imported. {e}", file_name(from)))?;
         self.save(settings)?;
-        Ok(settings)
+        Ok(self.settings().clone())
     }
 }
 
