@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions for Sitless windows",
   "windows": ["*"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-close"]
 }

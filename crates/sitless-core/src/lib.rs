@@ -8,6 +8,7 @@ mod clock;
 pub mod data;
 mod exercises;
 mod platform;
+pub mod settings;
 pub mod update;
 
 use std::time::Duration;
@@ -60,6 +61,10 @@ pub enum Event {
     Lock,
     /// The screen unlocked.
     Unlock,
+    /// The settings changed (Settings window, import or an edit of
+    /// `config.toml`). A break in progress keeps its length; time already
+    /// sat counts toward the new sitting time.
+    ConfigChanged(Config),
     /// The user pressed a button, a tray item or a shortcut.
     User(UserAction),
 }
@@ -290,6 +295,7 @@ pub fn step(state: &State, event: &Event, now: impl Into<Now>) -> (State, Vec<Ef
         Event::Wake => come_back(state, Reason::Sleep, now),
         Event::Lock => go_away(state, Reason::Lock, now),
         Event::Unlock => come_back(state, Reason::Lock, now),
+        Event::ConfigChanged(config) => config_changed(state, *config, now),
         Event::User(action) => user(state, *action, now),
     }
 }
@@ -441,6 +447,26 @@ fn restart_sitting(state: &State, now: Mono) -> (State, Vec<Effect>) {
     } else {
         Vec::new()
     };
+    (next, effects)
+}
+
+fn config_changed(state: &State, config: Config, now: Mono) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.config = config;
+    let mut effects = Vec::new();
+    if let Phase::Sitting { break_due, warned } = state.phase {
+        let started = break_due.saturating_sub(state.config.sitting);
+        let break_due = started + config.sitting;
+        // A warning already shown stays only if the break is still that close.
+        let still_warned = warned && config.warning.is_some_and(|lead| now + lead >= break_due);
+        if warned && !still_warned {
+            effects.push(Effect::HideWarning);
+        }
+        next.phase = Phase::Sitting {
+            break_due,
+            warned: still_warned,
+        };
+    }
     (next, effects)
 }
 

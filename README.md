@@ -72,7 +72,7 @@ xattr -dr com.apple.quarantine /Applications/Sitless.app
 
 Sitless checks GitHub Releases for a new version when it starts and once a day. When one is found, it asks you first; nothing is installed until you click **Install and restart**. Updates are signed, and Sitless refuses an update whose signature does not match.
 
-To turn automatic checks off, untick **Check for updates automatically** in the tray menu. With checks off, Sitless makes no network connections. You can still pick **Check for updates…** at any time. (Until the Settings screen lands, the tray switch lasts until Sitless quits; set `SITLESS_CHECK_FOR_UPDATES=0` in the environment to keep checks off.)
+To turn automatic checks off, untick **Check for updates automatically** in the tray menu. With checks off, Sitless makes no network connections. You can still pick **Check for updates…** at any time. The choice is saved as `check_for_updates` under `[general]` in `config.toml`, and the same switch is in Settings > General.
 
 ## Making a release (maintainers)
 

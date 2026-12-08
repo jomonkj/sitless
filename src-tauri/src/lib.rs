@@ -6,8 +6,10 @@
 //! Rust; the webview only draws the view state it is sent.
 
 mod checkin;
+pub mod config_file;
 mod monitors;
 mod platform;
+mod settings;
 mod sound;
 pub mod store;
 mod updates;
@@ -18,6 +20,7 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
+use sitless_core::settings::Settings;
 use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
     BUILTIN_EXERCISES, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State,
@@ -38,6 +41,7 @@ const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
 const HISTORY_MENU_ID: &str = "history";
 const MENU_CHECK_NOW: &str = "check-updates";
 const MENU_AUTO_CHECK: &str = "auto-check-updates";
+const MENU_SETTINGS: &str = "settings";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -75,9 +79,9 @@ struct Engine {
 }
 
 impl Engine {
-    fn new() -> Self {
+    fn new(config: Config) -> Self {
         let clock = SystemClock::new();
-        let state = State::new(config_from_env(), clock.now());
+        let state = State::new(config, clock.now());
         Self {
             clock,
             state,
@@ -137,10 +141,10 @@ fn wall_now() -> Wall {
     Wall::new(now.timestamp().as_second(), now.offset().seconds())
 }
 
-/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS` /
-/// `SITLESS_IDLE_SECS` overrides for trying the break loop without waiting 30 minutes.
-/// Replaced by `config.toml` in a later ticket.
-fn config_from_env() -> Config {
+/// The schedule for `settings`, with `SITLESS_SITTING_SECS` /
+/// `SITLESS_BREAK_SECS` / `SITLESS_IDLE_SECS` overrides for trying the
+/// break loop without waiting 15 minutes or more.
+fn schedule(settings: &Settings) -> Config {
     let secs = |name: &str| {
         std::env::var(name)
             .ok()
@@ -148,7 +152,7 @@ fn config_from_env() -> Config {
             .filter(|&s| s > 0)
             .map(Duration::from_secs)
     };
-    let default = Config::default();
+    let default = settings.schedule();
     Config {
         sitting: secs("SITLESS_SITTING_SECS").unwrap_or(default.sitting),
         short_break: secs("SITLESS_BREAK_SECS").unwrap_or(default.short_break),
@@ -163,14 +167,29 @@ pub(crate) fn local_today() -> Day {
     Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
 }
 
-/// Where `data.json` lives: the app data folder, or `SITLESS_DATA_DIR`
-/// (for trying the app without touching real data).
-fn data_path(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
-    let dir = match std::env::var_os("SITLESS_DATA_DIR") {
-        Some(dir) => dir.into(),
-        None => app.path().app_data_dir()?,
-    };
-    Ok(dir.join(store::FILE_NAME))
+/// Where `data.json` and `config.toml` live: the app data folder, or
+/// `SITLESS_DATA_DIR` (for trying the app without touching real data).
+fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
+    match std::env::var_os("SITLESS_DATA_DIR") {
+        Some(dir) => Ok(dir.into()),
+        None => app.path().app_data_dir(),
+    }
+}
+
+/// The tray's "Check for updates automatically" item, kept in step with
+/// `general.check_for_updates`.
+struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
+
+/// Use new settings from now on: the engine's schedule and the updater.
+fn use_settings(app: &AppHandle, settings: &Settings) {
+    dispatch(app, Event::ConfigChanged(schedule(settings)));
+    let on = settings.general.check_for_updates;
+    if updates::is_enabled(app) != on {
+        updates::send(app, UpdateEvent::SetEnabled(on));
+    }
+    if let Some(item) = app.try_state::<AutoCheckItem>() {
+        let _ = item.0.set_checked(on);
+    }
 }
 
 fn today_label(stats: DayStats) -> String {
@@ -535,6 +554,11 @@ fn save_on_exit(app: &AppHandle) {
 
 fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
     match event.id().as_ref() {
+        MENU_SETTINGS => {
+            if let Err(e) = settings::open_window(app) {
+                eprintln!("sitless: could not open settings: {e}");
+            }
+        }
         "take" => send(app, Event::User(UserAction::TakeBreakNow)),
         "pause" => toggle_pause(app),
         HISTORY_MENU_ID => {
@@ -544,9 +568,10 @@ fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri:
         }
         MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
         MENU_AUTO_CHECK => {
-            // The OS has already flipped the check mark; follow it.
+            // The OS has already flipped the check mark; follow it and
+            // save it to config.toml.
             let on = auto_check.is_checked().unwrap_or(!updates::is_enabled(app));
-            updates::send(app, UpdateEvent::SetEnabled(on));
+            settings::set_check_for_updates(app, on);
         }
         _ => {}
     }
@@ -586,6 +611,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     )?;
     let history = MenuItem::with_id(app, HISTORY_MENU_ID, "History", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
+    let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let check_now = MenuItem::with_id(
         app,
         MENU_CHECK_NOW,
@@ -614,6 +640,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
             &take,
             &pause,
             &separator2,
+            &settings,
             &check_now,
             &auto_check,
             &separator3,
@@ -624,7 +651,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         .tooltip("Sitless")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(move |app, event| on_menu(app, &event, &auto_check));
+        .on_menu_event({
+            let auto_check = auto_check.clone();
+            move |app, event| on_menu(app, &event, &auto_check)
+        });
+    app.manage(AutoCheckItem(auto_check));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -668,22 +699,30 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     builder
-        .manage(Mutex::new(Engine::new()))
-        .manage(Mutex::new(updates::Updates::new(
-            updates::enabled_from_env(),
-        )))
         .manage(Mutex::new(PauseWindows::default()))
         .manage(checkin::PendingPain::default())
         .invoke_handler(tauri::generate_handler![
             get_view_state,
+            settings::get_settings,
+            settings::save_settings,
+            settings::export_settings,
+            settings::import_settings,
             user_action,
             checkin::answer_pain,
-            checkin::get_history
+            checkin::get_history,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let path = data_path(app.handle())?;
+            let dir = data_dir(app.handle())?;
+            let config_path = dir.join(settings::FILE_NAME);
+            let config = settings::open_file(config_path.clone());
+            app.manage(Mutex::new(Engine::new(schedule(config.settings()))));
+            app.manage(Mutex::new(updates::Updates::new(
+                config.settings().general.check_for_updates,
+            )));
+            app.manage(Mutex::new(config));
+            let path = dir.join(store::FILE_NAME);
             let store = Store::open(path.clone());
             match store.problem() {
                 Some(problem) => eprintln!("sitless: {}: {problem}", path.display()),
@@ -692,6 +731,13 @@ pub fn run() {
             app.manage(Mutex::new(store));
             let tray = build_tray(app)?;
             app.manage(tray);
+            // After the tray: a reload updates it.
+            match settings::watch(app.handle(), config_path) {
+                Ok(watcher) => {
+                    app.manage(watcher);
+                }
+                Err(e) => eprintln!("sitless: config.toml changes will not reload: {e}"),
+            }
             #[cfg(desktop)]
             register_shortcuts(app);
             let platform = platform::start();
@@ -750,7 +796,7 @@ mod tests {
 
     #[test]
     fn warning_names_the_real_next_exercise() {
-        let engine = Engine::new();
+        let engine = Engine::new(Config::default());
         assert_eq!(engine.view().next_exercise, "Stand and walk");
     }
 

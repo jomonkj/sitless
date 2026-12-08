@@ -35,19 +35,6 @@ impl Updates {
     }
 }
 
-/// `check_for_updates` setting. Until `config.toml` exists, it comes from
-/// `SITLESS_CHECK_FOR_UPDATES` (`0`, `false` or `off` turn it off).
-pub fn enabled_from_env() -> bool {
-    parse_enabled(std::env::var("SITLESS_CHECK_FOR_UPDATES").ok().as_deref())
-}
-
-fn parse_enabled(value: Option<&str>) -> bool {
-    !matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("0" | "false" | "off" | "no")
-    )
-}
-
 /// Feeds `event` into the update flow and applies its effects.
 pub fn send(app: &AppHandle, event: UpdateEvent) {
     let effects = {
@@ -201,19 +188,4 @@ fn tell(app: &AppHandle, kind: MessageDialogKind, message: &str) {
         .kind(kind)
         .buttons(MessageDialogButtons::Ok)
         .show(|_| {});
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_enabled;
-
-    #[test]
-    fn updates_are_on_unless_turned_off() {
-        assert!(parse_enabled(None));
-        assert!(parse_enabled(Some("1")));
-        assert!(parse_enabled(Some("true")));
-        for off in ["0", "false", "OFF", " no "] {
-            assert!(!parse_enabled(Some(off)), "{off:?} should turn updates off");
-        }
-    }
 }

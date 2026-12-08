@@ -1,5 +1,6 @@
 import HistoryWindow from "./HistoryWindow";
 import PainPrompt from "./PainPrompt";
+import SettingsWindow from "./SettingsWindow";
 import { type ExerciseView, formatCountdown, sendAction, useViewState } from "./viewState";
 
 const RING_R = 170;
@@ -139,5 +140,6 @@ export default function App() {
   }
   if (hash.startsWith("#/pain")) return <PainPrompt />;
   if (hash.startsWith("#/history")) return <HistoryWindow />;
+  if (hash.startsWith("#/settings")) return <SettingsWindow />;
   return null;
 }

@@ -20,6 +20,11 @@ impl Mono {
     pub fn saturating_since(self, earlier: Mono) -> Duration {
         self.0.saturating_sub(earlier.0)
     }
+
+    /// `self` moved back by `d`, stopping at the origin.
+    pub fn saturating_sub(self, d: Duration) -> Mono {
+        Mono(self.0.saturating_sub(d))
+    }
 }
 
 impl Add<Duration> for Mono {
