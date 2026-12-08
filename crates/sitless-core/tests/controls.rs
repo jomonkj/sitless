@@ -40,6 +40,15 @@ fn warning_shows_60_seconds_before_the_break() {
 }
 
 #[test]
+fn warning_counts_down_in_seconds() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN + 15));
+    assert_eq!(state.seconds_to_break(clock.now()), Some(45));
+    let (paused, _) = step(&state, &user(UserAction::Pause), clock.now());
+    assert_eq!(paused.seconds_to_break(clock.now()), None);
+}
+
+#[test]
 fn warning_shows_once_per_break() {
     let (clock, state) = start();
     let (state, _) = tick_after(&clock, &state, secs(29 * MIN));

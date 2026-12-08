@@ -129,12 +129,17 @@ impl State {
         }
     }
 
-    /// Whole minutes (rounded up) until the next break, or `None` during a break.
+    /// Whole minutes (rounded up) until the next break, or `None` during a
+    /// break or a pause.
     pub fn minutes_to_break(&self, now: Mono) -> Option<u64> {
+        self.seconds_to_break(now).map(|s| s.div_ceil(60))
+    }
+
+    /// Whole seconds (rounded up) until the next break, or `None` during a
+    /// break or a pause.
+    pub fn seconds_to_break(&self, now: Mono) -> Option<u64> {
         match self.phase {
-            Phase::Sitting { break_due, .. } => {
-                Some(ceil_secs(break_due.saturating_since(now)).div_ceil(60))
-            }
+            Phase::Sitting { break_due, .. } => Some(ceil_secs(break_due.saturating_since(now))),
             Phase::OnBreak { .. } | Phase::Paused { .. } => None,
         }
     }
