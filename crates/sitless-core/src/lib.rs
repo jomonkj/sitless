@@ -5,11 +5,13 @@
 //! [`FakeClock`].
 
 mod clock;
+mod exercises;
 pub mod update;
 
 use std::time::Duration;
 
 pub use clock::{Clock, FakeClock, Mono, SystemClock};
+pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +45,13 @@ pub enum BreakKind {
 /// Work the shell must do after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Open the pause window and count down `duration`.
-    StartBreak { kind: BreakKind, duration: Duration },
+    /// Open the pause windows, count down `duration` and show
+    /// `BUILTIN_EXERCISES[exercise]` on the main monitor.
+    StartBreak {
+        kind: BreakKind,
+        duration: Duration,
+        exercise: usize,
+    },
     /// Close the pause window.
     EndBreak { outcome: Outcome },
 }
@@ -58,8 +65,14 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    Sitting { break_due: Mono },
-    OnBreak { kind: BreakKind, ends: Mono },
+    Sitting {
+        break_due: Mono,
+    },
+    OnBreak {
+        kind: BreakKind,
+        ends: Mono,
+        exercise: usize,
+    },
 }
 
 /// Engine state.
@@ -67,6 +80,8 @@ enum Phase {
 pub struct State {
     config: Config,
     phase: Phase,
+    /// Index into `BUILTIN_EXERCISES` for the next break.
+    next_exercise: usize,
 }
 
 impl State {
@@ -76,6 +91,16 @@ impl State {
             phase: Phase::Sitting {
                 break_due: now + config.sitting,
             },
+            next_exercise: 0,
+        }
+    }
+
+    /// Index into `BUILTIN_EXERCISES` of the exercise for the current
+    /// break, or `None` while sitting.
+    pub fn current_exercise(&self) -> Option<usize> {
+        match self.phase {
+            Phase::Sitting { .. } => None,
+            Phase::OnBreak { exercise, .. } => Some(exercise),
         }
     }
 
@@ -116,11 +141,18 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
         Phase::Sitting { break_due } if now >= break_due => {
             let kind = BreakKind::Short;
             let duration = state.config.short_break;
+            let exercise = state.next_exercise;
             next.phase = Phase::OnBreak {
                 kind,
                 ends: now + duration,
+                exercise,
             };
-            effects.push(Effect::StartBreak { kind, duration });
+            next.next_exercise = (exercise + 1) % BUILTIN_EXERCISES.len();
+            effects.push(Effect::StartBreak {
+                kind,
+                duration,
+                exercise,
+            });
         }
         Phase::OnBreak { ends, .. } if now >= ends => {
             next.phase = Phase::Sitting {

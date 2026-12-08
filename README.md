@@ -28,6 +28,11 @@ Sitless does not find the cause of back pain and does not replace a doctor or ph
 
 Mac, Windows and Linux. Built with [Tauri 2](https://tauri.app), Rust and React.
 
+## Exercises
+
+Each break shows one of 8 gentle exercises, in turn: stand and walk, standing back extension, hip flexor stretch, shoulder rolls, calf raises, standing side bend, march on the spot and chest opener. Each has a short reason and 3 steps. They are based on the NHS guidance on back pain: [nhs.uk/conditions/back-pain](https://www.nhs.uk/conditions/back-pain/).
+
+Move gently. Stop if you feel sharp pain, numbness or pain down your leg.
 ## Install
 
 Download the installer for your system from [Releases](https://github.com/jomonkj/sitless/releases/latest):
