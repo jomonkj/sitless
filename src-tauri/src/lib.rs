@@ -23,13 +23,13 @@ use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
 use sitless_core::settings::{ExerciseSetting, Settings, SoundAndKeys, Theme};
-use sitless_core::update::{Check, UpdateEvent};
+use sitless_core::update::UpdateEvent;
 use sitless_core::{
     BreakKind, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock,
     UserAction, WALKING_BREAK, Wall, step, tick_events,
 };
 use store::Store;
-use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
@@ -39,8 +39,6 @@ const PAUSE_PREFIX: &str = "pause-";
 const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
 const HISTORY_MENU_ID: &str = "history";
-const MENU_CHECK_NOW: &str = "check-updates";
-const MENU_AUTO_CHECK: &str = "auto-check-updates";
 const MENU_SETTINGS: &str = "settings";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
@@ -247,10 +245,6 @@ fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
     }
 }
 
-/// The tray's "Check for updates automatically" item, kept in step with
-/// `general.check_for_updates`.
-struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
-
 /// The theme, sound and shortcuts from `settings`; at start and on every change.
 fn use_look_sound_and_keys(app: &AppHandle, settings: &Settings) {
     app.set_theme(match settings.general.theme {
@@ -283,9 +277,6 @@ fn use_settings(app: &AppHandle, settings: &Settings) {
     let on = settings.general.check_for_updates;
     if updates::is_enabled(app) != on {
         updates::send(app, UpdateEvent::SetEnabled(on));
-    }
-    if let Some(item) = app.try_state::<AutoCheckItem>() {
-        let _ = item.0.set_checked(on);
     }
 }
 
@@ -698,7 +689,7 @@ fn save_on_exit(app: &AppHandle) {
     }
 }
 
-fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
+fn on_menu(app: &AppHandle, event: &MenuEvent) {
     match event.id().as_ref() {
         MENU_SETTINGS => {
             if let Err(e) = settings::open_window(app) {
@@ -711,13 +702,6 @@ fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri:
             if let Err(e) = checkin::open_history(app) {
                 eprintln!("sitless: could not open History: {e}");
             }
-        }
-        MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
-        MENU_AUTO_CHECK => {
-            // The OS has already flipped the check mark; follow it and
-            // save it to config.toml.
-            let on = auto_check.is_checked().unwrap_or(!updates::is_enabled(app));
-            settings::set_check_for_updates(app, on);
         }
         _ => {}
     }
@@ -756,21 +740,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let history = MenuItem::with_id(app, HISTORY_MENU_ID, "History", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
-    let check_now = MenuItem::with_id(
-        app,
-        MENU_CHECK_NOW,
-        "Check for updates…",
-        true,
-        None::<&str>,
-    )?;
-    let auto_check = CheckMenuItem::with_id(
-        app,
-        MENU_AUTO_CHECK,
-        "Check for updates automatically",
-        true,
-        updates::is_enabled(app.handle()),
-        None::<&str>,
-    )?;
     let separator3 = PredefinedMenuItem::separator(app)?;
     let separator2 = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
@@ -786,8 +755,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
             &pause,
             &separator2,
             &settings,
-            &check_now,
-            &auto_check,
             &separator3,
             &quit,
         ],
@@ -796,11 +763,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         .tooltip("Sitless")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event({
-            let auto_check = auto_check.clone();
-            move |app, event| on_menu(app, &event, &auto_check)
-        });
-    app.manage(AutoCheckItem(auto_check));
+        .on_menu_event(|app, event| on_menu(app, &event));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }

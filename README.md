@@ -86,7 +86,7 @@ Without systemd-logind, Sitless cannot see sleep or lock, but treats a long time
 
 Sitless checks GitHub Releases for a new version when it starts and once a day. When one is found, it asks you first; nothing is installed until you click **Install and restart**. Updates are signed, and Sitless refuses an update whose signature does not match.
 
-To turn automatic checks off, untick **Check for updates automatically** in the tray menu. With checks off, Sitless makes no network connections. You can still pick **Check for updates…** at any time. The choice is saved as `check_for_updates` under `[general]` in `config.toml`, and the same switch is in Settings > General.
+To turn checks off, switch off **Check for updates** in Settings > General, or set `check_for_updates = false` under `[general]` in `config.toml`. With checks off, Sitless makes no network connections.
 
 ## Development
 
