@@ -5,6 +5,7 @@
 //! [`FakeClock`].
 
 mod clock;
+pub mod data;
 mod exercises;
 
 use std::time::Duration;
