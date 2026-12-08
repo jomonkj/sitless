@@ -91,6 +91,46 @@ fn sound_plays_at_break_start_and_end() {
 }
 
 #[test]
+fn take_a_break_now_starts_one_at_once() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(5 * MIN));
+    let (state, effects) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    assert_eq!(
+        effects,
+        vec![
+            Effect::StartBreak {
+                kind: BreakKind::Short,
+                duration: secs(2 * MIN),
+            },
+            Effect::PlaySound(Sound::BreakStart),
+        ]
+    );
+    assert_eq!(state.break_seconds_left(clock.now()), Some(120));
+}
+
+#[test]
+fn start_now_on_the_warning_hides_it_and_starts_the_break() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN + 10));
+    let (_, effects) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    assert_eq!(effects.first(), Some(&Effect::HideWarning));
+    assert!(effects.contains(&Effect::StartBreak {
+        kind: BreakKind::Short,
+        duration: secs(2 * MIN),
+    }));
+}
+
+#[test]
+fn take_a_break_now_during_a_break_does_nothing() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    clock.advance(secs(30));
+    let (next, effects) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(next.break_seconds_left(clock.now()), Some(90));
+}
+
+#[test]
 fn warning_can_be_turned_off() {
     let clock = FakeClock::new();
     let config = Config {

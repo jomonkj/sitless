@@ -43,6 +43,8 @@ pub enum Event {
 pub enum UserAction {
     /// **OK** on the warning: hide it, keep the break time.
     DismissWarning,
+    /// Tray item, shortcut or **Start now**: start a break at once.
+    TakeBreakNow,
 }
 
 /// Sounds the shell can play.
@@ -129,6 +131,10 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
     match event {
         Event::Tick => tick(state, now),
         Event::User(UserAction::DismissWarning) => (*state, vec![Effect::HideWarning]),
+        Event::User(UserAction::TakeBreakNow) => match state.phase {
+            Phase::Sitting { .. } => begin_break(state, now),
+            Phase::OnBreak { .. } => (*state, Vec::new()),
+        },
     }
 }
 
