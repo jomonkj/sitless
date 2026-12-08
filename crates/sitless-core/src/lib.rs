@@ -7,6 +7,7 @@
 mod clock;
 pub mod data;
 mod exercises;
+pub mod settings;
 
 use std::time::Duration;
 
@@ -34,6 +35,10 @@ impl Default for Config {
 pub enum Event {
     /// Time passed; sent by the shell about once a second.
     Tick,
+    /// The settings changed (Settings window, import or an edit of
+    /// `config.toml`). A break in progress keeps its length; time already
+    /// sat counts toward the new sitting time.
+    ConfigChanged(Config),
 }
 
 /// Kind of break. Only short breaks exist so far.
@@ -133,7 +138,20 @@ fn ceil_secs(d: Duration) -> u64 {
 pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
     match event {
         Event::Tick => tick(state, now),
+        Event::ConfigChanged(config) => (config_changed(state, *config), Vec::new()),
     }
+}
+
+fn config_changed(state: &State, config: Config) -> State {
+    let mut next = *state;
+    next.config = config;
+    if let Phase::Sitting { break_due } = state.phase {
+        let started = break_due.saturating_sub(state.config.sitting);
+        next.phase = Phase::Sitting {
+            break_due: started + config.sitting,
+        };
+    }
+    next
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
