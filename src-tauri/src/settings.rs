@@ -46,7 +46,7 @@ fn current_view(app: &AppHandle) -> SettingsView {
 }
 
 /// Send new settings to the engine and every open window.
-fn apply(app: &AppHandle, settings: Option<Settings>) {
+pub(crate) fn apply(app: &AppHandle, settings: Option<Settings>) {
     if let Some(settings) = settings {
         eprintln!("sitless: settings changed: {settings:?}");
         crate::use_settings(app, &settings);

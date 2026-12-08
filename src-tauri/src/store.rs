@@ -143,6 +143,17 @@ impl Store {
         self.history.day(day)
     }
 
+    /// False until the first-run screen is finished.
+    pub fn first_run_done(&self) -> bool {
+        self.history.first_run_done()
+    }
+
+    /// The first-run screen is finished; save so it is not shown again.
+    pub fn finish_first_run(&mut self) -> io::Result<()> {
+        self.history.mark_first_run_done();
+        self.save()
+    }
+
     /// Count a finished break and save. The count is kept in memory even
     /// when the save fails.
     pub fn record(&mut self, day: Day, outcome: Outcome) -> io::Result<()> {
