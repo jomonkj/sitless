@@ -7,6 +7,7 @@
 
 mod checkin;
 pub mod config_file;
+mod first_run;
 mod monitors;
 mod platform;
 mod settings;
@@ -57,6 +58,8 @@ struct ViewState {
     paused: bool,
     snooze_used: bool,
     skip_armed: bool,
+    /// False while the first-run screen waits for **I understand, start**.
+    started: bool,
 }
 
 /// The exercise for the current break, shown on the main monitor.
@@ -79,9 +82,15 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(config: Config) -> Self {
+    /// `started` is false on first run: nothing counts down until the
+    /// first-run screen's Start.
+    fn new(config: Config, started: bool) -> Self {
         let clock = SystemClock::new();
-        let state = State::new(config, clock.now());
+        let state = if started {
+            State::new(config, clock.now())
+        } else {
+            State::before_first_run(config)
+        };
         Self {
             clock,
             state,
@@ -127,8 +136,21 @@ impl Engine {
             paused: self.state.is_paused(),
             snooze_used: self.state.snooze_used(),
             skip_armed: self.state.skip_armed(),
+            started: self.state.is_started(),
         }
     }
+}
+
+/// Minutes to the next break, as the tray shows it.
+fn minutes_to_break(app: &AppHandle) -> Option<u64> {
+    let engine = app.state::<Mutex<Engine>>();
+    let engine = engine.lock().expect("engine lock");
+    engine.state.minutes_to_break(engine.clock.now())
+}
+
+fn is_started(app: &AppHandle) -> bool {
+    app.try_state::<Mutex<Engine>>()
+        .is_some_and(|e| e.lock().expect("engine lock").state.is_started())
 }
 
 fn exercise_name(index: usize) -> &'static str {
@@ -180,9 +202,13 @@ fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
 /// `general.check_for_updates`.
 struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
 
-/// Use new settings from now on: the engine's schedule and the updater.
+/// Use new settings from now on: the engine's schedule, the updater and
+/// start at login (the first-run screen sets that one when it finishes).
 fn use_settings(app: &AppHandle, settings: &Settings) {
     dispatch(app, Event::ConfigChanged(schedule(settings)));
+    if is_started(app) {
+        first_run::set_start_at_login(app, settings.general.start_at_login);
+    }
     let on = settings.general.check_for_updates;
     if updates::is_enabled(app) != on {
         updates::send(app, UpdateEvent::SetEnabled(on));
@@ -214,6 +240,7 @@ fn tray_labels(view: &ViewState) -> (String, String, &'static str) {
         "Pause for 1 hour"
     };
     let (title, status) = match (view.paused, view.minutes_to_break) {
+        _ if !view.started => ("Sitless".to_string(), "Not started yet".to_string()),
         (true, _) => ("Paused".to_string(), "Reminders paused".to_string()),
         (false, Some(m)) => (m.to_string(), format!("Next break in {m} min")),
         (false, None) => ("Break".to_string(), "On a break".to_string()),
@@ -522,7 +549,9 @@ fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
             was_sitting = {
                 let engine = app.state::<Mutex<Engine>>();
                 let engine = engine.lock().expect("engine lock");
-                !engine.state.is_stopped() && engine.state.current_exercise().is_none()
+                engine.state.is_started()
+                    && !engine.state.is_stopped()
+                    && engine.state.current_exercise().is_none()
             };
             // Refresh after a break is recorded and when the day changes;
             // not for sitting time, which changes every second.
@@ -697,7 +726,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    let builder = builder
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ));
     builder
         .manage(Mutex::new(PauseWindows::default()))
         .manage(checkin::PendingPain::default())
@@ -710,6 +744,8 @@ pub fn run() {
             user_action,
             checkin::answer_pain,
             checkin::get_history,
+            first_run::get_first_run,
+            first_run::finish_first_run,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -717,17 +753,22 @@ pub fn run() {
             let dir = data_dir(app.handle())?;
             let config_path = dir.join(settings::FILE_NAME);
             let config = settings::open_file(config_path.clone());
-            app.manage(Mutex::new(Engine::new(schedule(config.settings()))));
-            app.manage(Mutex::new(updates::Updates::new(
-                config.settings().general.check_for_updates,
-            )));
-            app.manage(Mutex::new(config));
             let path = dir.join(store::FILE_NAME);
             let store = Store::open(path.clone());
             match store.problem() {
                 Some(problem) => eprintln!("sitless: {}: {problem}", path.display()),
                 None => eprintln!("sitless: break history in {}", path.display()),
             }
+            let started = store.first_run_done();
+            let start_at_login = config.settings().general.start_at_login;
+            app.manage(Mutex::new(Engine::new(
+                schedule(config.settings()),
+                started,
+            )));
+            app.manage(Mutex::new(updates::Updates::new(
+                config.settings().general.check_for_updates,
+            )));
+            app.manage(Mutex::new(config));
             app.manage(Mutex::new(store));
             let tray = build_tray(app)?;
             app.manage(tray);
@@ -740,6 +781,13 @@ pub fn run() {
             }
             #[cfg(desktop)]
             register_shortcuts(app);
+            if started {
+                // Follow config.toml, and point the login item at this
+                // copy of the app if it moved.
+                first_run::set_start_at_login(app.handle(), start_at_login);
+            } else if let Err(e) = first_run::open_window(app.handle()) {
+                eprintln!("sitless: could not open the first-run screen: {e}");
+            }
             let platform = platform::start();
             spawn_scheduler(app.handle().clone(), platform);
             updates::spawn_daily_check(app.handle().clone());
@@ -775,6 +823,7 @@ mod tests {
             paused,
             snooze_used: false,
             skip_armed: false,
+            started: true,
         }
     }
 
@@ -795,8 +844,16 @@ mod tests {
     }
 
     #[test]
+    fn tray_says_not_started_before_the_first_run_ends() {
+        let engine = Engine::new(Config::default(), false);
+        let (title, status, _) = tray_labels(&engine.view());
+        assert_eq!(title, "Sitless");
+        assert_eq!(status, "Not started yet");
+    }
+
+    #[test]
     fn warning_names_the_real_next_exercise() {
-        let engine = Engine::new(Config::default());
+        let engine = Engine::new(Config::default(), true);
         assert_eq!(engine.view().next_exercise, "Stand and walk");
     }
 

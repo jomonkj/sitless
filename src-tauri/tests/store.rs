@@ -22,6 +22,18 @@ fn a_missing_file_opens_as_empty_history() {
 }
 
 #[test]
+fn finishing_the_first_run_is_saved_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.json");
+    let mut store = Store::open(path.clone());
+    assert!(!store.first_run_done());
+    store.finish_first_run().unwrap();
+    assert!(store.first_run_done());
+    drop(store);
+    assert!(Store::open(path).first_run_done());
+}
+
+#[test]
 fn recorded_breaks_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.json");

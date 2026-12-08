@@ -11,6 +11,7 @@ export interface Settings {
   };
   general: {
     check_for_updates: boolean;
+    start_at_login: boolean;
   };
 }
 
