@@ -68,6 +68,20 @@ xattr -dr com.apple.quarantine /Applications/Sitless.app
 - `.deb`: `sudo apt install ./Sitless_<version>_amd64.deb`
 - `.AppImage`: `chmod +x Sitless_*.AppImage` and run it.
 
+Linux support is **best effort** in v0.1: it is tested less than macOS and Windows, and some parts depend on your desktop.
+
+**Tray icon.** Sitless lives in the tray through AppIndicator (`libayatana-appindicator3`, which the `.deb` installs). KDE Plasma, Cinnamon, MATE, Xfce and Budgie show it as is. **GNOME** (Ubuntu's default desktop included) hides tray icons unless you add an extension: install **AppIndicator and KStatusNotifierItem Support** from [extensions.gnome.org](https://extensions.gnome.org/extension/615/appindicator-support/) (Ubuntu already ships it as `gnome-shell-extension-appindicator`). On Linux, clicking the icon opens its menu; the countdown next to the icon shows only where the desktop supports labels.
+
+**What Sitless can see:**
+
+| | X11 | Wayland |
+|---|---|---|
+| Idle time | Yes | KDE, Sway, Hyprland, COSMIC and other compositors with `ext-idle-notify`; GNOME through Mutter |
+| Sleep, wake, lock | Yes, through systemd-logind | Yes, through systemd-logind |
+| Meeting apps and full-screen apps | Yes | No: Wayland does not let apps see other apps' windows, so breaks do not wait for meetings |
+
+Without systemd-logind, Sitless cannot see sleep or lock, but treats a long time without input as being away.
+
 ### Updates
 
 Sitless checks GitHub Releases for a new version when it starts and once a day. When one is found, it asks you first; nothing is installed until you click **Install and restart**. Updates are signed, and Sitless refuses an update whose signature does not match.
