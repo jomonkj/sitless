@@ -85,7 +85,7 @@ describe("active hours steppers", () => {
   });
 });
 
-const DEFAULTS = ["Zoom", "Microsoft Teams", "Google Meet", "FaceTime", "Slack huddle"];
+const DEFAULTS = ["Zoom", "Microsoft Teams", "Google Meet", "FaceTime"];
 
 describe("addApp", () => {
   it("adds a trimmed name at the end", () => {
@@ -113,11 +113,6 @@ describe("addApp", () => {
 
 describe("removeApp", () => {
   it("removes only that app", () => {
-    expect(removeApp(DEFAULTS, "FaceTime")).toEqual([
-      "Zoom",
-      "Microsoft Teams",
-      "Google Meet",
-      "Slack huddle",
-    ]);
+    expect(removeApp(DEFAULTS, "FaceTime")).toEqual(["Zoom", "Microsoft Teams", "Google Meet"]);
   });
 });
