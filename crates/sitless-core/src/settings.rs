@@ -253,7 +253,7 @@ pub fn encode(settings: &Settings) -> String {
     format!(
         "# Sitless settings. Every option in the Settings window is here, with the same name.\n\
          # Save the file and Sitless reloads it. If a value is wrong, Sitless keeps the\n\
-         # last good settings and shows the line in Settings > Data and config.\n\
+         # last good settings and shows the line in the Settings window.\n\
          # Times are in minutes.\n\
          \n\
          [breaks]\n\
