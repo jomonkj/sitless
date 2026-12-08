@@ -315,3 +315,16 @@ fn choosing_a_preset_sets_sitting_and_break_time_only() {
     s.breaks.sitting_time = 35;
     assert_eq!(Preset::matching(&s), None);
 }
+
+#[test]
+fn the_warning_is_on_by_default_and_can_be_turned_off() {
+    let s = parse("").unwrap();
+    assert!(s.breaks.warn_before_break);
+    assert_eq!(s.schedule().warning, Some(Duration::from_secs(60)));
+    let off = parse("[breaks]\nwarn_before_break = false\n").unwrap();
+    assert!(!off.breaks.warn_before_break);
+    assert_eq!(off.schedule().warning, None);
+    let text = encode(&off);
+    assert!(text.contains("warn_before_break = false"), "{text}");
+    assert_eq!(parse(&text).unwrap(), off);
+}

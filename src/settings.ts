@@ -13,6 +13,8 @@ export interface Settings {
     /** Short breaks before a long one. */
     long_break_after: number;
     long_break_time: number;
+    /** A notice 60 s before each break. */
+    warn_before_break: boolean;
   };
   /** Times are minutes after local midnight; "HH:MM" in config.toml. */
   active_hours: {

@@ -59,6 +59,7 @@ const SETTINGS: Settings = {
     break_time: 2,
     idle_time: 5,
     long_breaks: true,
+    warn_before_break: true,
     long_break_after: 4,
     long_break_time: 10,
   },
