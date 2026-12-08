@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use sitless_core::{
-    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, SAFETY_LINE, State, step,
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Rotation, SAFETY_LINE, State, step,
 };
 
 #[test]
@@ -37,13 +37,21 @@ fn safety_line_names_the_stop_signs() {
     }
 }
 
-/// Runs `n` full breaks and returns the exercise index each one started with.
-fn exercises_of_first_breaks(n: usize) -> Vec<usize> {
-    let config = Config {
+fn quick(exercises: Rotation) -> Config {
+    Config {
         sitting: Duration::from_secs(60),
         short_break: Duration::from_secs(10),
+        exercises,
         ..Config::default()
-    };
+    }
+}
+
+/// Runs `n` full breaks and returns the exercise index each one started with.
+fn exercises_of_first_breaks(n: usize) -> Vec<usize> {
+    exercises_with(quick(Rotation::default()), n)
+}
+
+fn exercises_with(config: Config, n: usize) -> Vec<usize> {
     let clock = FakeClock::new();
     let mut state = State::new(config, clock.now());
     let mut seen = Vec::new();
@@ -79,4 +87,78 @@ fn state_reports_the_exercise_of_the_current_break_only() {
     clock.advance(Config::default().short_break);
     let (state, _) = step(&state, &Event::Tick, clock.now());
     assert_eq!(state.current_exercise(), None);
+}
+
+fn rotation(on: &[bool]) -> Rotation {
+    Rotation::new(on).expect("a valid rotation")
+}
+
+#[test]
+fn rotation_skips_disabled_exercises() {
+    // 5 exercises; the 1st, 3rd and 4th are off.
+    let config = quick(rotation(&[false, true, false, false, true]));
+    assert_eq!(exercises_with(config, 5), vec![1, 4, 1, 4, 1]);
+}
+
+#[test]
+fn one_exercise_on_is_used_for_every_break() {
+    let config = quick(rotation(&[false, false, true]));
+    assert_eq!(exercises_with(config, 3), vec![2, 2, 2]);
+}
+
+#[test]
+fn a_rotation_needs_at_least_one_exercise_on() {
+    assert_eq!(Rotation::new(&[]), None);
+    assert_eq!(Rotation::new(&[false, false]), None);
+    assert_eq!(Rotation::new(&[true; 64]).map(|r| r.len()), Some(64));
+    assert_eq!(Rotation::new(&[true; 65]), None);
+    assert_eq!(Rotation::default().len(), BUILTIN_EXERCISES.len());
+}
+
+#[test]
+fn turning_off_the_next_exercise_moves_the_warning_to_the_next_one_on() {
+    let clock = FakeClock::new();
+    let state = State::new(quick(Rotation::default()), clock.now());
+    assert_eq!(state.next_exercise(), 0);
+    let mut on = [true; 8];
+    on[0] = false;
+    on[1] = false;
+    let (state, _) = step(&state, &Event::ConfigChanged(quick(rotation(&on))), clock.now());
+    assert_eq!(state.next_exercise(), 2);
+    clock.advance(Duration::from_secs(60));
+    let (_, effects) = step(&state, &Event::Tick, clock.now());
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { exercise: 2, .. })),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_shorter_list_wraps_the_next_exercise_to_the_first_on() {
+    let clock = FakeClock::new();
+    let mut state = State::new(quick(Rotation::default()), clock.now());
+    for _ in 0..6 {
+        clock.advance(Duration::from_secs(60));
+        state = step(&state, &Event::Tick, clock.now()).0;
+        clock.advance(Duration::from_secs(10));
+        state = step(&state, &Event::Tick, clock.now()).0;
+    }
+    assert_eq!(state.next_exercise(), 6);
+    let (state, _) = step(
+        &state,
+        &Event::ConfigChanged(quick(rotation(&[false, true, true]))),
+        clock.now(),
+    );
+    assert_eq!(state.next_exercise(), 1);
+}
+
+#[test]
+fn the_first_break_uses_the_first_exercise_on() {
+    let clock = FakeClock::new();
+    let state = State::new(quick(rotation(&[false, false, true, true])), clock.now());
+    assert_eq!(state.next_exercise(), 2);
+    let state = State::before_first_run(quick(rotation(&[false, true])));
+    assert_eq!(state.next_exercise(), 1);
 }
