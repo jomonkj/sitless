@@ -37,7 +37,7 @@ pub fn errors(app: &AppHandle) -> ShortcutErrors {
 
 fn problem(shortcut: &str, e: impl std::fmt::Display) -> String {
     eprintln!("sitless: could not register {shortcut}: {e}");
-    format!("{shortcut} does not work: another app may use it. Pick other keys.")
+    "This shortcut does not work: another app may use it. Pick other keys.".to_string()
 }
 
 /// Use the shortcuts in `keys`, replacing the old ones.

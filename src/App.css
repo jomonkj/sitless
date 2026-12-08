@@ -972,6 +972,10 @@ body,
   font-weight: 600;
 }
 
+.settings .subhead + .row-help {
+  margin: 0 0 4px;
+}
+
 .settings .shortcut-row {
   padding: 10px 0;
 }
