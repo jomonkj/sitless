@@ -63,6 +63,34 @@ fn ok_hides_the_warning_and_keeps_the_break_time() {
 }
 
 #[test]
+fn sound_plays_at_break_start_and_end() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN));
+    let (state, effects) = tick_after(&clock, &state, secs(MIN));
+    assert_eq!(
+        effects,
+        vec![
+            Effect::HideWarning,
+            Effect::StartBreak {
+                kind: BreakKind::Short,
+                duration: secs(2 * MIN),
+            },
+            Effect::PlaySound(Sound::BreakStart),
+        ]
+    );
+    let (_, effects) = tick_after(&clock, &state, secs(2 * MIN));
+    assert_eq!(
+        effects,
+        vec![
+            Effect::EndBreak {
+                outcome: Outcome::Taken
+            },
+            Effect::PlaySound(Sound::BreakEnd),
+        ]
+    );
+}
+
+#[test]
 fn warning_can_be_turned_off() {
     let clock = FakeClock::new();
     let config = Config {

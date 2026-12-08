@@ -47,7 +47,10 @@ pub enum UserAction {
 
 /// Sounds the shell can play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sound {}
+pub enum Sound {
+    BreakStart,
+    BreakEnd,
+}
 
 /// Kind of break. Only short breaks exist so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,8 @@ pub enum Effect {
     StartBreak { kind: BreakKind, duration: Duration },
     /// Close the pause window.
     EndBreak { outcome: Outcome },
+    /// Play a short sound.
+    PlaySound(Sound),
 }
 
 /// How a break ended.
@@ -92,10 +97,7 @@ impl State {
     pub fn new(config: Config, now: Mono) -> Self {
         Self {
             config,
-            phase: Phase::Sitting {
-                break_due: now + config.sitting,
-                warned: false,
-            },
+            phase: sitting_from(&config, now),
         }
     }
 
@@ -131,44 +133,60 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
-    let mut next = *state;
-    let mut effects = Vec::new();
     match state.phase {
-        Phase::Sitting { break_due, .. } if now >= break_due => {
-            let kind = BreakKind::Short;
-            let duration = state.config.short_break;
-            next.phase = Phase::OnBreak {
-                kind,
-                ends: now + duration,
-            };
-            effects.push(Effect::StartBreak { kind, duration });
-        }
+        Phase::Sitting { break_due, .. } if now >= break_due => begin_break(state, now),
         Phase::Sitting {
             break_due,
             warned: false,
-        } => {
-            if let Some(lead) = state.config.warning
-                && now + lead >= break_due
-            {
+        } => match state.config.warning {
+            Some(lead) if now + lead >= break_due => {
+                let mut next = *state;
                 next.phase = Phase::Sitting {
                     break_due,
                     warned: true,
                 };
-                effects.push(Effect::ShowWarning {
-                    starts_in: break_due.saturating_since(now),
-                });
+                let starts_in = break_due.saturating_since(now);
+                (next, vec![Effect::ShowWarning { starts_in }])
             }
-        }
+            _ => (*state, Vec::new()),
+        },
         Phase::OnBreak { ends, .. } if now >= ends => {
-            next.phase = Phase::Sitting {
-                break_due: now + state.config.sitting,
-                warned: false,
-            };
-            effects.push(Effect::EndBreak {
-                outcome: Outcome::Taken,
-            });
+            let (next, mut effects) = end_break(state, now, Outcome::Taken);
+            effects.push(Effect::PlaySound(Sound::BreakEnd));
+            (next, effects)
         }
-        _ => {}
+        _ => (*state, Vec::new()),
     }
+}
+
+/// Open a short break now, hiding the warning if it is up.
+fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
+    let mut effects = Vec::new();
+    if let Phase::Sitting { warned: true, .. } = state.phase {
+        effects.push(Effect::HideWarning);
+    }
+    let kind = BreakKind::Short;
+    let duration = state.config.short_break;
+    let mut next = *state;
+    next.phase = Phase::OnBreak {
+        kind,
+        ends: now + duration,
+    };
+    effects.push(Effect::StartBreak { kind, duration });
+    effects.push(Effect::PlaySound(Sound::BreakStart));
     (next, effects)
+}
+
+/// Close the break and start a fresh sitting countdown.
+fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.phase = sitting_from(&state.config, now);
+    (next, vec![Effect::EndBreak { outcome }])
+}
+
+fn sitting_from(config: &Config, now: Mono) -> Phase {
+    Phase::Sitting {
+        break_due: now + config.sitting,
+        warned: false,
+    }
 }
