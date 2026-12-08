@@ -97,6 +97,10 @@ fn default_apps_match_their_linux_window_classes() {
     ] {
         assert!(is_meeting_app(&apps, class, Some(instance)), "{class}");
     }
-    assert!(!is_meeting_app(&apps, "Google-chrome", Some("google-chrome")));
+    assert!(!is_meeting_app(
+        &apps,
+        "Google-chrome",
+        Some("google-chrome")
+    ));
     assert!(!is_meeting_app(&apps, "firefox", Some("Navigator")));
 }

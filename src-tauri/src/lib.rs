@@ -5,6 +5,7 @@
 //! `UserAction`s, and applies the effects. All scheduling happens here in
 //! Rust; the webview only draws the view state it is sent.
 
+mod break_log;
 mod checkin;
 pub mod config_file;
 mod first_run;
@@ -92,6 +93,8 @@ struct Engine {
     meeting_apps: Vec<String>,
     /// The exercise list (`exercises.list`); the engine's indices point here.
     exercises: Vec<ExerciseSetting>,
+    /// When the current countdown is due, for the break-start log line.
+    break_log: break_log::BreakLog,
 }
 
 impl Engine {
@@ -112,7 +115,33 @@ impl Engine {
             last_view: None,
             meeting_apps: settings.meetings.apps.clone(),
             exercises: settings.exercises.list.clone(),
+            break_log: break_log::BreakLog::default(),
         }
+    }
+
+    /// Step the engine and log each break start against its due time
+    /// (`scripts/measure/timer.sh` reads these lines).
+    fn handle_and_log(&mut self, event: Event) -> Vec<Effect> {
+        let scheduled = event != Event::User(UserAction::TakeBreakNow);
+        let effects = self.handle(event);
+        if effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. }))
+        {
+            let now = jiff::ZonedDateTime::now();
+            let line = self
+                .break_log
+                .break_started(scheduled, now.timestamp().as_millisecond());
+            eprintln!("sitless: {} {line}", now.strftime("%Y-%m-%d %H:%M:%S"));
+        }
+        let now = self.clock.now();
+        self.break_log.follow(
+            self.state.break_due(),
+            self.state.waiting_for_app(now),
+            now,
+            jiff::Timestamp::now().as_millisecond(),
+        );
+        effects
     }
 
     fn handle(&mut self, event: Event) -> Vec<Effect> {
@@ -351,7 +380,9 @@ impl Tray {
         let _ = self
             .take
             .set_accelerator(Some(keys.take_break_shortcut.as_str()));
-        let _ = self.pause.set_accelerator(Some(keys.pause_shortcut.as_str()));
+        let _ = self
+            .pause
+            .set_accelerator(Some(keys.pause_shortcut.as_str()));
     }
 
     fn show_today(&self, stats: DayStats) {
@@ -582,7 +613,7 @@ fn dispatch_all(app: &AppHandle, events: impl IntoIterator<Item = Event>) {
         let mut effects = Vec::new();
         for event in events {
             let was_stopped = engine.state.is_stopped();
-            effects.extend(engine.handle(event));
+            effects.extend(engine.handle_and_log(event));
             if matches!(
                 event,
                 Event::Sleep | Event::Wake | Event::Lock | Event::Unlock
@@ -804,7 +835,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
 
 /// Open `config.toml` in a text editor.
 #[tauri::command]
-fn open_config_file(config: tauri::State<'_, Mutex<config_file::ConfigFile>>) -> Result<(), String> {
+fn open_config_file(
+    config: tauri::State<'_, Mutex<config_file::ConfigFile>>,
+) -> Result<(), String> {
     let path = config.lock().expect("config lock").path().to_path_buf();
     // A .toml file often has no app of its own, so ask for a text editor.
     #[cfg(target_os = "macos")]
@@ -1053,7 +1086,10 @@ mod tests {
         engine.handle(Event::User(UserAction::TakeBreakNow));
         let view = engine.view();
         assert_eq!(view.break_kind, Some("long"));
-        assert_eq!(view.exercise.map(|e| e.name).as_deref(), Some("Walking break"));
+        assert_eq!(
+            view.exercise.map(|e| e.name).as_deref(),
+            Some("Walking break")
+        );
         assert_eq!(view.break_seconds_total, Some(600));
     }
 

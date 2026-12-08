@@ -59,22 +59,19 @@ fn open_pain_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(PAIN_LABEL) {
         return window.set_focus();
     }
-    let window = WebviewWindowBuilder::new(
-        app,
-        PAIN_LABEL,
-        WebviewUrl::App("index.html#/pain".into()),
-    )
-    .title("Sitless daily check-in")
-    // Cmd/Ctrl + and - zoom the page, for large text.
-    .zoom_hotkeys_enabled(true)
-    .inner_size(640.0, 340.0)
-    .resizable(false)
-    .minimizable(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .center()
-    .focused(true)
-    .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, PAIN_LABEL, WebviewUrl::App("index.html#/pain".into()))
+            .title("Sitless daily check-in")
+            // Cmd/Ctrl + and - zoom the page, for large text.
+            .zoom_hotkeys_enabled(true)
+            .inner_size(640.0, 340.0)
+            .resizable(false)
+            .minimizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .center()
+            .focused(true)
+            .build()?;
     // Closing the window counts as "Not today".
     let handle = app.clone();
     window.on_window_event(move |event| {
@@ -86,7 +83,13 @@ fn open_pain_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn save_answer(app: &AppHandle, answer: PainAnswer) {
-    let Some(day) = app.state::<PendingPain>().0.lock().expect("pain lock").take() else {
+    let Some(day) = app
+        .state::<PendingPain>()
+        .0
+        .lock()
+        .expect("pain lock")
+        .take()
+    else {
         return;
     };
     eprintln!("sitless: pain check-in for {day}: {answer:?}");
