@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use sitless_core::{BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, State, step};
+use sitless_core::{BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, step};
 
 const MIN: u64 = 60;
 
@@ -36,11 +36,14 @@ fn break_starts_when_sitting_time_runs_out() {
     let (state, effects) = step(&state, &Event::Tick, clock.now());
     assert_eq!(
         effects,
-        vec![Effect::StartBreak {
-            kind: BreakKind::Short,
-            duration: secs(2 * MIN),
-            exercise: 0,
-        }]
+        vec![
+            Effect::StartBreak {
+                kind: BreakKind::Short,
+                duration: secs(2 * MIN),
+                exercise: 0,
+            },
+            Effect::PlaySound(Sound::BreakStart),
+        ]
     );
     assert_eq!(state.minutes_to_break(clock.now()), None);
     assert_eq!(state.break_seconds_left(clock.now()), Some(120));
@@ -52,7 +55,12 @@ fn no_break_one_second_before_time() {
     let state = State::new(Config::default(), clock.now());
     clock.advance(secs(30 * MIN - 1));
     let (state, effects) = step(&state, &Event::Tick, clock.now());
-    assert!(effects.is_empty());
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. })),
+        "{effects:?}"
+    );
     assert_eq!(state.minutes_to_break(clock.now()), Some(1));
     assert_eq!(state.break_seconds_left(clock.now()), None);
 }
@@ -73,9 +81,12 @@ fn break_ends_taken_at_zero_and_sitting_restarts() {
     let (state, effects) = step(&state, &Event::Tick, clock.now());
     assert_eq!(
         effects,
-        vec![Effect::EndBreak {
-            outcome: Outcome::Taken
-        }]
+        vec![
+            Effect::EndBreak {
+                outcome: Outcome::Taken
+            },
+            Effect::PlaySound(Sound::BreakEnd),
+        ]
     );
     assert_eq!(state.break_seconds_left(clock.now()), None);
     assert_eq!(state.minutes_to_break(clock.now()), Some(30));

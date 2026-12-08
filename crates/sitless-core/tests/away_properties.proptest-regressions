@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ae01bc705a7b507bdbb6823738692ec514e8e02c59a8dbc57bc5c2fcd86a4fd0 # shrinks to config = Config { sitting: 2s, short_break: 1s, idle_limit: 1s, warning: Some(60s), snooze: 300s, pause: 3600s }, steps = [(Tick, 968, Steady), (Tick, 1032, Steady), (Tick, 1000, Steady), (Tick, 900, Steady), (IdleFor(1s), 900, Steady)]
