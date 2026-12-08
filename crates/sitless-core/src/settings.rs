@@ -2,8 +2,8 @@
 //!
 //! Pure text <-> settings conversion; the shell owns the file. Every
 //! option in the Settings window has a key with the same name, under a
-//! table named after its Settings section (`[breaks]`, `[meetings]`,
-//! `[sound_and_keys]`, `[general]`).
+//! table named after its Settings section (`[breaks]`, `[active_hours]`,
+//! `[meetings]`, `[sound_and_keys]`, `[general]`).
 //! Missing keys take their default. Unknown keys, wrong types and values
 //! out of range are errors that name the line, so a bad edit can be shown
 //! to the user while the last good settings stay active.
@@ -15,18 +15,20 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
-use crate::Config;
 use crate::meetings::DEFAULT_APPS;
+use crate::{ActiveHours, Config, DAY_MINUTES, LongBreak};
 
 /// Name of the settings file inside the app data folder.
 pub const FILE_NAME: &str = "config.toml";
 
-/// Allowed values of a minutes setting.
+/// Allowed values of a number setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub min: u32,
     pub max: u32,
     pub step: u32,
+    /// What the number counts, for error messages.
+    pub unit: &'static str,
 }
 
 impl Limits {
@@ -40,23 +42,43 @@ pub const SITTING_TIME: Limits = Limits {
     min: 15,
     max: 90,
     step: 5,
+    unit: "minutes",
 };
 pub const BREAK_TIME: Limits = Limits {
     min: 1,
     max: 10,
     step: 1,
+    unit: "minutes",
 };
 pub const IDLE_TIME: Limits = Limits {
     min: 1,
     max: 10,
     step: 1,
+    unit: "minutes",
 };
 /// Sound volume, in percent.
 pub const VOLUME: Limits = Limits {
     min: 0,
     max: 100,
     step: 1,
+    unit: "percent",
 };
+
+pub const LONG_BREAK_AFTER: Limits = Limits {
+    min: 2,
+    max: 8,
+    step: 1,
+    unit: "breaks",
+};
+pub const LONG_BREAK_TIME: Limits = Limits {
+    min: 5,
+    max: 20,
+    step: 1,
+    unit: "minutes",
+};
+
+/// Day names in `active_days`, Monday first.
+pub const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /// Most apps the meeting list may hold.
 pub const MAX_APPS: usize = 50;
@@ -67,6 +89,7 @@ pub const MAX_APP_NAME: usize = 80;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub breaks: Breaks,
+    pub active_hours: ActiveHoursSettings,
     pub meetings: Meetings,
     pub sound_and_keys: SoundAndKeys,
     pub general: General,
@@ -125,8 +148,9 @@ fn modifier(token: &str) -> Option<&'static str> {
     Some(match token.to_ascii_lowercase().as_str() {
         // Cmd is how a Mac user writes it; CmdOrCtrl keeps the file
         // working on Windows and Linux too.
-        "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" | "cmd"
-        | "command" => "CmdOrCtrl",
+        "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" | "cmd" | "command" => {
+            "CmdOrCtrl"
+        }
         "ctrl" | "control" => "Ctrl",
         "alt" | "option" => "Alt",
         "shift" => "Shift",
@@ -208,6 +232,12 @@ pub struct Breaks {
     pub break_time: u32,
     /// Time away from the keyboard and mouse that counts as a break.
     pub idle_time: u32,
+    /// A longer walking break after some short ones.
+    pub long_breaks: bool,
+    /// Completed short breaks before a long one.
+    pub long_break_after: u32,
+    /// How long each long break lasts.
+    pub long_break_time: u32,
 }
 
 impl Default for Breaks {
@@ -216,8 +246,100 @@ impl Default for Breaks {
             sitting_time: 30,
             break_time: 2,
             idle_time: 2,
+            long_breaks: true,
+            long_break_after: 4,
+            long_break_time: 10,
         }
     }
+}
+
+/// The **Active hours** section. Times are minutes after local midnight
+/// (written `"HH:MM"` in the file); `end_time` may be 24:00.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveHoursSettings {
+    /// Reminders start at this time.
+    pub start_time: u32,
+    /// Reminders stop at this time.
+    pub end_time: u32,
+    /// Days with reminders, Monday first.
+    pub active_days: [bool; 7],
+}
+
+impl Default for ActiveHoursSettings {
+    fn default() -> Self {
+        Self {
+            start_time: 8 * 60,
+            end_time: DAY_MINUTES,
+            active_days: [true; 7],
+        }
+    }
+}
+
+/// `"HH:MM"` for minutes after midnight.
+fn format_time(minutes: u32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Minutes after midnight for `"H:MM"` or `"HH:MM"`, up to `"24:00"`.
+fn parse_time(text: &str) -> Option<u32> {
+    let (h, m) = text.split_once(':')?;
+    let number = |s: &str, max_len: usize| {
+        if (1..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<u32>().ok()
+        } else {
+            None
+        }
+    };
+    if m.len() != 2 {
+        return None;
+    }
+    let (h, m) = (number(h, 2)?, number(m, 2)?);
+    let minutes = h * 60 + m;
+    (m < 60 && minutes <= DAY_MINUTES).then_some(minutes)
+}
+
+fn time_message(name: &str, min: u32, max: u32, example: &str, written: &str) -> String {
+    format!(
+        "{name} must be a time from {} to {}, like \"{example}\", not \"{written}\"",
+        format_time(min),
+        format_time(max)
+    )
+}
+
+/// Checks `start_time` and `end_time` alone and together. `spans` point
+/// at the values in `src` when they came from the file.
+fn check_hours(
+    start: u32,
+    end: u32,
+    src: &str,
+    spans: (Option<Range<usize>>, Option<Range<usize>>),
+) -> Result<(), ConfigError> {
+    if start >= DAY_MINUTES {
+        let message = time_message(
+            "start_time",
+            0,
+            DAY_MINUTES - 1,
+            "08:00",
+            &format_time(start),
+        );
+        return Err(error_at(src, spans.0, message));
+    }
+    if !(1..=DAY_MINUTES).contains(&end) {
+        let message = time_message("end_time", 1, DAY_MINUTES, "18:00", &format_time(end));
+        return Err(error_at(src, spans.1, message));
+    }
+    if end <= start {
+        return Err(error_at(
+            src,
+            spans.1,
+            format!(
+                "end_time must be later than start_time ({}), not {}",
+                format_time(start),
+                format_time(end)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The **General** section.
@@ -293,10 +415,21 @@ impl Settings {
     /// The engine's schedule for these settings.
     pub fn schedule(&self) -> Config {
         let minutes = |m: u32| Duration::from_secs(u64::from(m) * 60);
+        let b = &self.breaks;
+        let a = &self.active_hours;
         Config {
-            sitting: minutes(self.breaks.sitting_time),
-            short_break: minutes(self.breaks.break_time),
-            idle_limit: minutes(self.breaks.idle_time),
+            sitting: minutes(b.sitting_time),
+            short_break: minutes(b.break_time),
+            idle_limit: minutes(b.idle_time),
+            long_break: b.long_breaks.then_some(LongBreak {
+                after: b.long_break_after,
+                duration: minutes(b.long_break_time),
+            }),
+            active_hours: ActiveHours {
+                start: a.start_time,
+                end: a.end_time,
+                days: a.active_days,
+            },
             wait_fullscreen: self.meetings.wait_during_fullscreen,
             ..Config::default()
         }
@@ -308,6 +441,20 @@ impl Settings {
         check("sitting_time", SITTING_TIME, b.sitting_time.into(), None)?;
         check("break_time", BREAK_TIME, b.break_time.into(), None)?;
         check("idle_time", IDLE_TIME, b.idle_time.into(), None)?;
+        check(
+            "long_break_after",
+            LONG_BREAK_AFTER,
+            b.long_break_after.into(),
+            None,
+        )?;
+        check(
+            "long_break_time",
+            LONG_BREAK_TIME,
+            b.long_break_time.into(),
+            None,
+        )?;
+        let a = &self.active_hours;
+        check_hours(a.start_time, a.end_time, "", (None, None))?;
         let names: Vec<(&str, Option<Range<usize>>)> = self
             .meetings
             .apps
@@ -316,7 +463,7 @@ impl Settings {
             .collect();
         check_apps("", &names, None)?;
         let k = &self.sound_and_keys;
-        check_unit("volume", VOLUME, k.volume.into(), "percent", None)?;
+        check("volume", VOLUME, k.volume.into(), None)?;
         let take = check_shortcut("take_break_shortcut", &k.take_break_shortcut, None)?;
         let pause = check_shortcut("pause_shortcut", &k.pause_shortcut, None)?;
         check_shortcuts_differ(&take, &pause, None)?;
@@ -385,16 +532,6 @@ fn check(
     value: i64,
     at: Option<(&str, Range<usize>)>,
 ) -> Result<u32, ConfigError> {
-    check_unit(name, limits, value, "minutes", at)
-}
-
-fn check_unit(
-    name: &str,
-    limits: Limits,
-    value: i64,
-    unit: &str,
-    at: Option<(&str, Range<usize>)>,
-) -> Result<u32, ConfigError> {
     if limits.allows(value) {
         return Ok(value as u32);
     }
@@ -404,8 +541,8 @@ fn check_unit(
         format!(", in steps of {}", limits.step)
     };
     let message = format!(
-        "{name} must be {} to {} {unit}{steps}, not {value}",
-        limits.min, limits.max
+        "{name} must be {} to {} {}{steps}, not {value}",
+        limits.min, limits.max, limits.unit
     );
     Err(match at {
         Some((src, span)) => error_at(src, Some(span), message),
@@ -497,6 +634,7 @@ fn check_apps(
 #[serde(deny_unknown_fields, default)]
 struct RawFile {
     breaks: RawBreaks,
+    active_hours: RawActiveHours,
     meetings: RawMeetings,
     sound_and_keys: RawSoundAndKeys,
     general: RawGeneral,
@@ -524,6 +662,17 @@ struct RawBreaks {
     sitting_time: Option<Spanned<i64>>,
     break_time: Option<Spanned<i64>>,
     idle_time: Option<Spanned<i64>>,
+    long_breaks: Option<bool>,
+    long_break_after: Option<Spanned<i64>>,
+    long_break_time: Option<Spanned<i64>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawActiveHours {
+    start_time: Option<Spanned<String>>,
+    end_time: Option<Spanned<String>>,
+    active_days: Option<Vec<Spanned<String>>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -562,7 +711,24 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             raw.breaks.idle_time,
             defaults.breaks.idle_time,
         )?,
+        long_breaks: raw
+            .breaks
+            .long_breaks
+            .unwrap_or(defaults.breaks.long_breaks),
+        long_break_after: minutes(
+            "long_break_after",
+            LONG_BREAK_AFTER,
+            raw.breaks.long_break_after,
+            defaults.breaks.long_break_after,
+        )?,
+        long_break_time: minutes(
+            "long_break_time",
+            LONG_BREAK_TIME,
+            raw.breaks.long_break_time,
+            defaults.breaks.long_break_time,
+        )?,
     };
+    let active_hours = parse_active_hours(src, raw.active_hours, defaults.active_hours)?;
     let general = General {
         check_for_updates: raw
             .general
@@ -597,6 +763,7 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
     };
     Ok(Settings {
         breaks,
+        active_hours,
         meetings,
         sound_and_keys,
         general,
@@ -610,13 +777,7 @@ fn parse_sound_and_keys(
 ) -> Result<SoundAndKeys, ConfigError> {
     let volume = match raw.volume {
         None => defaults.volume,
-        Some(v) => check_unit(
-            "volume",
-            VOLUME,
-            *v.get_ref(),
-            "percent",
-            Some((src, v.span())),
-        )?,
+        Some(v) => check("volume", VOLUME, *v.get_ref(), Some((src, v.span())))?,
     };
     let shortcut = |name, field: Option<Spanned<String>>, default: String| match field {
         None => Ok((default, None)),
@@ -630,8 +791,11 @@ fn parse_sound_and_keys(
         raw.take_break_shortcut,
         defaults.take_break_shortcut,
     )?;
-    let (pause_shortcut, pause_span) =
-        shortcut("pause_shortcut", raw.pause_shortcut, defaults.pause_shortcut)?;
+    let (pause_shortcut, pause_span) = shortcut(
+        "pause_shortcut",
+        raw.pause_shortcut,
+        defaults.pause_shortcut,
+    )?;
     check_shortcuts_differ(
         &take_break_shortcut,
         &pause_shortcut,
@@ -645,12 +809,86 @@ fn parse_sound_and_keys(
     })
 }
 
+/// One time from the file: its minutes and where it was written.
+fn read_time(
+    src: &str,
+    field: Option<Spanned<String>>,
+    default: u32,
+    (name, min, max, example): (&str, u32, u32, &str),
+) -> Result<(u32, Option<Range<usize>>), ConfigError> {
+    let Some(v) = field else {
+        return Ok((default, None));
+    };
+    match parse_time(v.get_ref()) {
+        Some(t) => Ok((t, Some(v.span()))),
+        None => Err(error_at(
+            src,
+            Some(v.span()),
+            time_message(name, min, max, example, v.get_ref()),
+        )),
+    }
+}
+
+fn parse_active_hours(
+    src: &str,
+    raw: RawActiveHours,
+    defaults: ActiveHoursSettings,
+) -> Result<ActiveHoursSettings, ConfigError> {
+    let (start, start_span) = read_time(
+        src,
+        raw.start_time,
+        defaults.start_time,
+        ("start_time", 0, DAY_MINUTES - 1, "08:00"),
+    )?;
+    let (end, end_span) = read_time(
+        src,
+        raw.end_time,
+        defaults.end_time,
+        ("end_time", 1, DAY_MINUTES, "18:00"),
+    )?;
+    check_hours(start, end, src, (start_span, end_span))?;
+    let active_days = match raw.active_days {
+        None => defaults.active_days,
+        Some(names) => {
+            let mut days = [false; 7];
+            for name in names {
+                let Some(i) = DAY_NAMES
+                    .iter()
+                    .position(|d| d.eq_ignore_ascii_case(name.get_ref()))
+                else {
+                    let message = format!(
+                        "active_days takes {}, not \"{}\"",
+                        DAY_NAMES.join(", "),
+                        name.get_ref()
+                    );
+                    return Err(error_at(src, Some(name.span()), message));
+                };
+                days[i] = true;
+            }
+            days
+        }
+    };
+    Ok(ActiveHoursSettings {
+        start_time: start,
+        end_time: end,
+        active_days,
+    })
+}
+
 /// Write `config.toml`, with a comment for every key.
 pub fn encode(settings: &Settings) -> String {
     let b = &settings.breaks;
-    let m = &settings.meetings;
+    let a = &settings.active_hours;
     let g = &settings.general;
     let k = &settings.sound_and_keys;
+    let days = DAY_NAMES
+        .iter()
+        .zip(a.active_days)
+        .filter(|(_, on)| *on)
+        .map(|(d, _)| format!("\"{d}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let m = &settings.meetings;
     let apps: Vec<String> = m
         .apps
         .iter()
@@ -669,6 +907,21 @@ pub fn encode(settings: &Settings) -> String {
          break_time = {}\n\
          # Away from the keyboard and mouse this long? It counts as a break: {} to {}.\n\
          idle_time = {}\n\
+         # A longer walking break after some short breaks: true or false.\n\
+         long_breaks = {}\n\
+         # Number of short breaks before a long one: {} to {}.\n\
+         long_break_after = {}\n\
+         # How long each long break lasts: {} to {}.\n\
+         long_break_time = {}\n\
+         \n\
+         [active_hours]\n\
+         # Outside these hours and days, Sitless stays quiet. Local time, \"HH:MM\".\n\
+         # Reminders start at this time: 00:00 to 23:59.\n\
+         start_time = \"{}\"\n\
+         # Reminders stop at this time, later than start_time: up to 24:00.\n\
+         end_time = \"{}\"\n\
+         # Days with reminders: {}.\n\
+         active_days = [{}]\n\
          \n\
          [meetings]\n\
          # No break while a video, slide show or game fills the screen.\n\
@@ -704,6 +957,17 @@ pub fn encode(settings: &Settings) -> String {
         IDLE_TIME.min,
         IDLE_TIME.max,
         b.idle_time,
+        b.long_breaks,
+        LONG_BREAK_AFTER.min,
+        LONG_BREAK_AFTER.max,
+        b.long_break_after,
+        LONG_BREAK_TIME.min,
+        LONG_BREAK_TIME.max,
+        b.long_break_time,
+        format_time(a.start_time),
+        format_time(a.end_time),
+        DAY_NAMES.join(", "),
+        days,
         m.wait_during_fullscreen,
         MAX_APPS,
         apps.join(", "),

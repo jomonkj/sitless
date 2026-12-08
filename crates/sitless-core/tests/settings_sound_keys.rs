@@ -37,9 +37,18 @@ fn volume_is_zero_to_one_hundred_percent() {
 
 #[test]
 fn theme_is_system_light_or_dark() {
-    assert_eq!(parse("general.theme = \"light\"").unwrap().general.theme, Theme::Light);
-    assert_eq!(parse("general.theme = \"dark\"").unwrap().general.theme, Theme::Dark);
-    assert_eq!(parse("general.theme = \"system\"").unwrap().general.theme, Theme::System);
+    assert_eq!(
+        parse("general.theme = \"light\"").unwrap().general.theme,
+        Theme::Light
+    );
+    assert_eq!(
+        parse("general.theme = \"dark\"").unwrap().general.theme,
+        Theme::Dark
+    );
+    assert_eq!(
+        parse("general.theme = \"system\"").unwrap().general.theme,
+        Theme::System
+    );
     let e = parse("[general]\ntheme = \"blue\"\n").unwrap_err();
     assert_eq!(e.line, Some(2));
     assert!(e.message.contains("system"), "{}", e.message);
@@ -58,11 +67,23 @@ fn shortcuts_are_written_the_same_way_whatever_the_case_or_alias() {
 
 #[test]
 fn a_shortcut_needs_a_modifier_and_one_known_key() {
-    for bad in ["B", "Shift", "Shift+B+C", "Ctrl+Shift+", "Ctrl+Enter", "Ctrl+Ctrl+B", ""] {
+    for bad in [
+        "B",
+        "Shift",
+        "Shift+B+C",
+        "Ctrl+Shift+",
+        "Ctrl+Enter",
+        "Ctrl+Ctrl+B",
+        "",
+    ] {
         let src = format!("[sound_and_keys]\npause_shortcut = \"{bad}\"\n");
         let e = parse(&src).unwrap_err();
         assert_eq!(e.line, Some(2), "{bad}");
-        assert!(e.message.starts_with("pause_shortcut"), "{bad}: {}", e.message);
+        assert!(
+            e.message.starts_with("pause_shortcut"),
+            "{bad}: {}",
+            e.message
+        );
     }
     for ok in ["Ctrl+A", "Super+Z", "Alt+0", "CmdOrCtrl+F12", "Shift+F24"] {
         let src = format!("sound_and_keys.take_break_shortcut = \"{ok}\"");

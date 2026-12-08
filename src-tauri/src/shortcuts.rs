@@ -71,9 +71,7 @@ pub fn apply(app: &AppHandle, keys: &SoundAndKeys) {
         }
     });
     current.errors = ShortcutErrors {
-        take_break: take
-            .err()
-            .map(|e| problem(&keys.take_break_shortcut, e)),
+        take_break: take.err().map(|e| problem(&keys.take_break_shortcut, e)),
         pause: pause.err().map(|e| problem(&keys.pause_shortcut, e)),
     };
     current.take_break = Some(keys.take_break_shortcut.clone());

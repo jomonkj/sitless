@@ -39,10 +39,10 @@ function CountdownRing({ left, total }: { left: number | null; total: number | n
   );
 }
 
-function ExercisePanel({ exercise }: { exercise: ExerciseView }) {
+function ExercisePanel({ exercise, long }: { exercise: ExerciseView; long: boolean }) {
   return (
     <section className="exercise" aria-labelledby="exercise-name">
-      <p className="kicker">Stand up</p>
+      <p className="kicker">{long ? "Long break" : "Stand up"}</p>
       <h1 id="exercise-name">{exercise.name}</h1>
       <p className="why">{exercise.why}</p>
       <ol className="steps">
@@ -84,12 +84,13 @@ function PauseScreen({ main }: { main: boolean }) {
   const left = view?.breakSecondsLeft ?? null;
   const total = view?.breakSecondsTotal ?? null;
   const exercise = view?.exercise ?? null;
+  const long = view?.breakKind === "long";
   if (main && exercise) {
     return (
       <main className="pause pause-main">
-        <header className="brand">Sitless · Break time</header>
+        <header className="brand">{long ? "Sitless · Long break" : "Sitless · Break time"}</header>
         <div className="pause-body">
-          <ExercisePanel exercise={exercise} />
+          <ExercisePanel exercise={exercise} long={long} />
           <CountdownRing left={left} total={total} />
         </div>
         <footer className="pause-footer">
@@ -101,7 +102,7 @@ function PauseScreen({ main }: { main: boolean }) {
   }
   return (
     <main className="pause pause-other">
-      <h1>Break time</h1>
+      <h1>{long ? "Long break" : "Break time"}</h1>
       <CountdownRing left={left} total={total} />
     </main>
   );

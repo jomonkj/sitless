@@ -39,33 +39,48 @@ fn arb_sound_and_keys() -> impl Strategy<Value = (bool, u32, String, String, The
 }
 
 fn arb_settings() -> impl Strategy<Value = Settings> {
-    (
-        (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>()),
-        any::<bool>(),
-        arb_apps(),
-        arb_sound_and_keys(),
-    )
-        .prop_map(|((sit, brk, idle, upd), wait, apps, (sound, volume, take, pause, theme))| {
+    let breaks = (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>());
+    let long = (any::<bool>(), 2u32..=8, 5u32..=20);
+    let hours = (0u32..24 * 60, 1u32..=24 * 60, any::<[bool; 7]>());
+    let rest = (any::<bool>(), arb_apps(), arb_sound_and_keys());
+    (breaks, long, hours, rest).prop_map(
+        |(
+            (sit, brk, idle, upd),
+            (long_on, after, long_time),
+            (a, b, days),
+            (wait, apps, (sound, volume, take, pause, theme)),
+        )| {
             let mut s = Settings::default();
             s.breaks.sitting_time = sit * 5;
             s.breaks.break_time = brk;
             s.breaks.idle_time = idle;
-            s.general.check_for_updates = upd;
+            s.breaks.long_breaks = long_on;
+            s.breaks.long_break_after = after;
+            s.breaks.long_break_time = long_time;
+            let (start, end) = if a < b { (a, b) } else { (b - 1, a + 1) };
+            s.active_hours.start_time = start;
+            s.active_hours.end_time = end;
+            s.active_hours.active_days = days;
             s.meetings.wait_during_fullscreen = wait;
             s.meetings.apps = apps;
             s.sound_and_keys.sound = sound;
             s.sound_and_keys.volume = volume;
             s.sound_and_keys.take_break_shortcut = take;
             s.sound_and_keys.pause_shortcut = pause;
+            s.general.check_for_updates = upd;
             s.general.theme = theme;
             s
-        })
+        },
+    )
 }
 
 /// `encode(s)` with comments of the user's between its lines.
 fn arb_commented_file() -> impl Strategy<Value = (String, Vec<String>)> {
-    (arb_settings(), prop::collection::vec(any::<prop::sample::Index>(), 1..5)).prop_map(
-        |(s, at)| {
+    (
+        arb_settings(),
+        prop::collection::vec(any::<prop::sample::Index>(), 1..5),
+    )
+        .prop_map(|(s, at)| {
             let mut lines: Vec<String> = encode(&s).lines().map(String::from).collect();
             let mut mine = Vec::new();
             for (n, i) in at.into_iter().enumerate() {
@@ -74,8 +89,7 @@ fn arb_commented_file() -> impl Strategy<Value = (String, Vec<String>)> {
                 mine.push(comment);
             }
             (lines.join("\n") + "\n", mine)
-        },
-    )
+        })
 }
 
 /// A valid file with some bytes deleted, replaced or inserted: closer to

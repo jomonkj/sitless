@@ -4,7 +4,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BREAK_TIME,
+  DAY_LABELS,
   IDLE_TIME,
+  LONG_BREAK_AFTER,
+  LONG_BREAK_TIME,
   type Limits,
   SITTING_TIME,
   type Settings,
@@ -14,18 +17,22 @@ import {
   VOLUME,
   addApp,
   describeError,
+  endTimeLimits,
   formatShortcut,
+  formatTime,
   isMac,
+  startTimeLimits,
   removeApp,
   shortcutFromKey,
   stepValue,
   useSettings,
 } from "./settings";
 
-type Tab = "breaks" | "meetings" | "sound" | "general" | "data";
+type Tab = "breaks" | "active-hours" | "meetings" | "sound" | "general" | "data";
 
 const TABS: [Tab, string][] = [
   ["breaks", "Breaks"],
+  ["active-hours", "Active hours"],
   ["meetings", "Meetings"],
   ["sound", "Sound and keys"],
   ["general", "General"],
@@ -52,11 +59,19 @@ function Stepper(props: {
   value: number;
   limits: Limits;
   onChange: (v: number) => void;
+  /** Shown in the box; minutes by default. */
+  format?: (v: number) => string;
+  /** Read by screen readers; minutes by default. */
+  spoken?: (v: number) => string;
+  /** Indented under the switch it belongs to. */
+  sub?: boolean;
 }) {
-  const { id, label, help, value, limits, onChange } = props;
+  const { id, label, help, value, limits, onChange, sub } = props;
+  const format = props.format ?? ((v: number) => `${v} min`);
+  const spoken = props.spoken ?? ((v: number) => `${v} minutes`);
   const lower = label.toLowerCase();
   return (
-    <div className="row">
+    <div className={sub ? "row sub" : "row"}>
       <div className="row-text">
         <div className="row-label" id={`${id}-label`}>
           {label}
@@ -79,8 +94,8 @@ function Stepper(props: {
         >
           −
         </button>
-        <output className="num" aria-live="polite" aria-label={`${label}: ${value} minutes`}>
-          {value} min
+        <output className="num" aria-live="polite" aria-label={`${label}: ${spoken(value)}`}>
+          {format(value)}
         </output>
         <button
           type="button"
@@ -118,8 +133,9 @@ function Switch(props: { label: string; help: string; on: boolean; onChange: (on
 }
 
 function BreaksSection({ s, update }: { s: Settings; update: (s: Settings) => void }) {
-  const set = (key: keyof Settings["breaks"]) => (v: number) =>
+  const set = (key: keyof Settings["breaks"]) => (v: number | boolean) =>
     update({ ...s, breaks: { ...s.breaks, [key]: v } });
+  const breaks = (v: number) => `${v} breaks`;
   return (
     <>
       <Stepper
@@ -146,6 +162,89 @@ function BreaksSection({ s, update }: { s: Settings; update: (s: Settings) => vo
         limits={IDLE_TIME}
         onChange={set("idle_time")}
       />
+      <Switch
+        label="Long breaks"
+        help="A longer walking break after some short breaks."
+        on={s.breaks.long_breaks}
+        onChange={set("long_breaks")}
+      />
+      {s.breaks.long_breaks && (
+        <>
+          <Stepper
+            id="long-break-after"
+            label="Long break after"
+            help="Number of short breaks before a long one."
+            value={s.breaks.long_break_after}
+            limits={LONG_BREAK_AFTER}
+            onChange={set("long_break_after")}
+            format={breaks}
+            spoken={breaks}
+            sub
+          />
+          <Stepper
+            id="long-break-time"
+            label="Long break time"
+            help="How long each long break lasts."
+            value={s.breaks.long_break_time}
+            limits={LONG_BREAK_TIME}
+            onChange={set("long_break_time")}
+            sub
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function ActiveHoursSection({ s, update }: { s: Settings; update: (s: Settings) => void }) {
+  const a = s.active_hours;
+  const set = (patch: Partial<Settings["active_hours"]>) =>
+    update({ ...s, active_hours: { ...a, ...patch } });
+  const toggleDay = (i: number) =>
+    set({ active_days: a.active_days.map((on, j) => (j === i ? !on : on)) });
+  return (
+    <>
+      <Stepper
+        id="start-time"
+        label="Start time"
+        help="Reminders start at this time."
+        value={a.start_time}
+        limits={startTimeLimits(a.end_time)}
+        onChange={(v) => set({ start_time: v })}
+        format={formatTime}
+        spoken={formatTime}
+      />
+      <Stepper
+        id="end-time"
+        label="End time"
+        help="Reminders stop at this time."
+        value={a.end_time}
+        limits={endTimeLimits(a.start_time)}
+        onChange={(v) => set({ end_time: v })}
+        format={formatTime}
+        spoken={formatTime}
+      />
+      <div className="block days" role="group" aria-labelledby="active-days-label" aria-describedby="active-days-help">
+        <div className="row-label" id="active-days-label">
+          Active days
+        </div>
+        <div className="day-chips">
+          {DAY_LABELS.map((day, i) => (
+            <button
+              key={day}
+              type="button"
+              className="day-chip"
+              aria-pressed={a.active_days[i]}
+              onClick={() => toggleDay(i)}
+            >
+              {day}
+            </button>
+          ))}
+        </div>
+        <div className="row-help" id="active-days-help">
+          Outside active hours and days, Sitless stays quiet.
+        </div>
+      </div>
     </>
   );
 }
@@ -604,6 +703,7 @@ export default function SettingsWindow() {
             </div>
           )}
           {view && tab === "breaks" && <BreaksSection s={view.settings} update={update} />}
+          {view && tab === "active-hours" && <ActiveHoursSection s={view.settings} update={update} />}
           {view && tab === "meetings" && <MeetingsSection s={view.settings} update={update} />}
           {view && tab === "sound" && (
             <SoundSection s={view.settings} errors={view.shortcut_errors} update={update} />

@@ -67,9 +67,23 @@ impl Wall {
 
     /// Days since 1970-01-01 in local time.
     pub fn local_day(self) -> i64 {
+        self.local_secs().div_euclid(86_400)
+    }
+
+    /// Minutes since local midnight, 0 to 1439.
+    pub fn local_minute(self) -> u32 {
+        (self.local_secs().rem_euclid(86_400) / 60) as u32
+    }
+
+    /// Local day of the week: 0 is Monday, 6 is Sunday.
+    pub fn weekday(self) -> usize {
+        // 1970-01-01 was a Thursday.
+        (self.local_day() + 3).rem_euclid(7) as usize
+    }
+
+    fn local_secs(self) -> i64 {
         self.unix_secs
             .saturating_add(i64::from(self.utc_offset_secs))
-            .div_euclid(86_400)
     }
 }
 
