@@ -1,24 +1,27 @@
-//! Tauri shell: owns the tray and the pause window, feeds `Tick` into the
-//! engine once a second (after the platform's sleep/lock events and idle
-//! time) and applies its effects. All scheduling happens
+//! Tauri shell: owns the tray and the pause windows (one per monitor),
+//! feeds `Tick` into the engine once a second (after the platform's
+//! sleep/lock events and idle time) and applies its effects. All scheduling happens
 //! here in Rust; the webview only draws the view state it is sent.
+
+mod monitors;
+mod platform;
 
 use std::sync::Mutex;
 use std::time::Duration;
 
+use monitors::{Layout, Screen};
 use serde::Serialize;
 use sitless_core::{
-    Clock, Config, Effect, Event, Now, Platform, State, SystemClock, Wall, step, tick_events,
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State,
+    SystemClock, Wall, step, tick_events,
 };
-
-mod platform;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
 };
 
-const PAUSE_WINDOW: &str = "pause";
+const PAUSE_PREFIX: &str = "pause-";
 const VIEW_STATE_EVENT: &str = "view-state";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
@@ -27,24 +30,48 @@ const VIEW_STATE_EVENT: &str = "view-state";
 struct ViewState {
     minutes_to_break: Option<u64>,
     break_seconds_left: Option<u64>,
+    break_seconds_total: Option<u64>,
+    exercise: Option<ExerciseView>,
+}
+
+/// The exercise for the current break, shown on the main monitor.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ExerciseView {
+    name: &'static str,
+    why: &'static str,
+    steps: [&'static str; 3],
+    safety: &'static str,
 }
 
 struct Engine {
     clock: SystemClock,
     state: State,
+    /// Length of the current break, for the countdown ring.
+    break_total: Option<u64>,
 }
 
 impl Engine {
     fn new() -> Self {
         let clock = SystemClock::new();
         let state = State::new(config_from_env(), clock.now());
-        Self { clock, state }
+        Self {
+            clock,
+            state,
+            break_total: None,
+        }
     }
 
     fn handle(&mut self, event: Event) -> Vec<Effect> {
         let now = Now::new(self.clock.now(), wall_now());
         let (state, effects) = step(&self.state, &event, now);
         self.state = state;
+        for effect in &effects {
+            self.break_total = match effect {
+                Effect::StartBreak { duration, .. } => Some(duration.as_secs()),
+                Effect::EndBreak { .. } => None,
+            };
+        }
         effects
     }
 
@@ -53,6 +80,17 @@ impl Engine {
         ViewState {
             minutes_to_break: self.state.minutes_to_break(now),
             break_seconds_left: self.state.break_seconds_left(now),
+            break_seconds_total: self.break_total,
+            exercise: self
+                .state
+                .current_exercise()
+                .and_then(|i| BUILTIN_EXERCISES.get(i))
+                .map(|e| ExerciseView {
+                    name: e.name,
+                    why: e.why,
+                    steps: e.steps,
+                    safety: SAFETY_LINE,
+                }),
         }
     }
 }
@@ -105,43 +143,107 @@ fn get_view_state(engine: tauri::State<'_, Mutex<Engine>>) -> ViewState {
     engine.lock().expect("engine lock").view()
 }
 
-fn open_pause_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(w) = app.get_webview_window(PAUSE_WINDOW) {
-        return w.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
-        app,
-        PAUSE_WINDOW,
-        WebviewUrl::App("index.html#/pause".into()),
-    )
-    .title("Sitless break")
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .visible(false)
-    .build()?;
-    // Physical units from the monitor avoid mixed-DPI errors.
-    if let Some(m) = app.primary_monitor()? {
-        window.set_position(PhysicalPosition::new(m.position().x, m.position().y))?;
-        window.set_size(PhysicalSize::new(m.size().width, m.size().height))?;
-    }
-    window.show()?;
-    window.set_focus()
+/// Pause windows that are open now, and the screens they cover.
+#[derive(Default)]
+struct PauseWindows {
+    layout: Option<Layout>,
+    /// Bumped on every re-open so new labels never clash with windows
+    /// that are still closing.
+    generation: u64,
 }
 
-fn close_pause_window(app: &AppHandle) -> tauri::Result<()> {
-    match app.get_webview_window(PAUSE_WINDOW) {
-        Some(w) => w.close(),
+fn current_layout(app: &AppHandle) -> tauri::Result<Layout> {
+    let screen = |m: &tauri::Monitor| Screen {
+        x: m.position().x,
+        y: m.position().y,
+        width: m.size().width,
+        height: m.size().height,
+    };
+    let screens = app.available_monitors()?.iter().map(screen).collect();
+    let primary = app.primary_monitor()?.as_ref().map(screen);
+    Ok(Layout::new(screens, primary))
+}
+
+fn close_pause_windows(app: &AppHandle) -> tauri::Result<()> {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(PAUSE_PREFIX) {
+            window.close()?;
+        }
+    }
+    app.state::<Mutex<PauseWindows>>()
+        .lock()
+        .expect("pause lock")
+        .layout = None;
+    Ok(())
+}
+
+/// Closes any pause windows and opens one per screen in `layout`. The main
+/// screen gets the exercise; the others only the countdown.
+fn open_pause_windows(app: &AppHandle, layout: Layout) -> tauri::Result<()> {
+    close_pause_windows(app)?;
+    let generation = {
+        let pause = app.state::<Mutex<PauseWindows>>();
+        let mut pause = pause.lock().expect("pause lock");
+        pause.generation += 1;
+        pause.layout = Some(layout.clone());
+        pause.generation
+    };
+    let mut main_window = None;
+    for (i, (screen, is_main)) in layout.screens().enumerate() {
+        let url = format!("index.html#/pause?main={}", u8::from(is_main));
+        let window = WebviewWindowBuilder::new(
+            app,
+            format!("{PAUSE_PREFIX}{generation}-{i}"),
+            WebviewUrl::App(url.into()),
+        )
+        .title("Sitless break")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .focused(is_main)
+        .build()?;
+        // Physical units from the monitor avoid mixed-DPI errors.
+        window.set_position(PhysicalPosition::new(screen.x, screen.y))?;
+        window.set_size(PhysicalSize::new(screen.width, screen.height))?;
+        window.set_visible_on_all_workspaces(true)?;
+        window.show()?;
+        if is_main {
+            main_window = Some(window);
+        }
+    }
+    match main_window {
+        Some(w) => w.set_focus(),
         None => Ok(()),
     }
+}
+
+/// Tauri has no monitor-changed event, so during a break each tick
+/// compares the screens with the ones the windows were made for.
+fn follow_monitor_changes(app: &AppHandle) -> tauri::Result<()> {
+    let opened = app
+        .state::<Mutex<PauseWindows>>()
+        .lock()
+        .expect("pause lock")
+        .layout
+        .clone();
+    let Some(opened) = opened else {
+        return Ok(());
+    };
+    let now = current_layout(app)?;
+    if now != opened {
+        eprintln!("sitless: monitors changed during a break; re-creating pause windows");
+        open_pause_windows(app, now)?;
+    }
+    Ok(())
 }
 
 fn apply(app: &AppHandle, effect: &Effect) {
     eprintln!("sitless: {effect:?}");
     let result = match effect {
-        Effect::StartBreak { .. } => open_pause_window(app),
-        Effect::EndBreak { .. } => close_pause_window(app),
+        Effect::StartBreak { .. } => current_layout(app).and_then(|l| open_pause_windows(app, l)),
+        Effect::EndBreak { .. } => close_pause_windows(app),
     };
     if let Err(e) = result {
         eprintln!("sitless: could not apply {effect:?}: {e}");
@@ -173,6 +275,11 @@ fn spawn_scheduler(app: AppHandle, tray: Tray, mut platform: Box<dyn Platform + 
             };
             for effect in &effects {
                 apply(&app, effect);
+            }
+            if view.break_seconds_left.is_some()
+                && let Err(e) = follow_monitor_changes(&app)
+            {
+                eprintln!("sitless: could not check monitors: {e}");
             }
             if last_view.as_ref() != Some(&view) {
                 if last_view.as_ref().map(|v: &ViewState| v.minutes_to_break)
@@ -222,6 +329,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Mutex::new(Engine::new()))
+        .manage(Mutex::new(PauseWindows::default()))
         .invoke_handler(tauri::generate_handler![get_view_state])
         .setup(|app| {
             #[cfg(target_os = "macos")]

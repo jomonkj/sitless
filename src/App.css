@@ -13,22 +13,159 @@ body,
 }
 
 .pause {
+  --accent: #7dd3c0;
+  --muted: #a9bdb7;
+  box-sizing: border-box;
   height: 100%;
+  background: #0c1c19;
+  color: #e6efec;
+  display: flex;
+  flex-direction: column;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.pause-main {
+  padding: 3rem 4.5rem;
+}
+
+.brand {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.pause-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3rem 5rem;
+}
+
+.exercise {
+  max-width: 42rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.kicker {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.exercise h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.75rem);
+  line-height: 1.05;
+}
+
+.why {
+  margin: 0;
+  font-size: 1.2rem;
+  color: #c3d3ce;
+}
+
+.steps {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  font-size: 1.125rem;
+}
+
+.steps li {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.step-no {
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 1px solid #3d5c55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  color: var(--accent);
+}
+
+.safety {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.pause-other {
+  align-items: center;
+  justify-content: center;
+  gap: 2rem;
+}
+
+.pause-other h1 {
+  margin: 0;
+  font-size: 2.5rem;
+}
+
+.ring {
+  position: relative;
+  width: min(380px, 70vmin);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
+
+.ring svg {
+  width: 100%;
+  height: 100%;
+}
+
+.ring circle {
+  fill: none;
+  stroke-width: 12;
+}
+
+.ring-track {
+  stroke: #1e3530;
+}
+
+.ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-fill {
+    transition: none;
+  }
+}
+
+.ring-text {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  text-align: center;
-}
-
-.pause h1 {
-  font-size: 2.5rem;
-  margin: 0;
+  gap: 0.25rem;
 }
 
 .countdown {
-  font-size: 5rem;
+  font-size: clamp(3rem, 9vmin, 5.5rem);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  margin: 0;
+  line-height: 1;
 }

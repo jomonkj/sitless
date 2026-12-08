@@ -39,6 +39,7 @@ fn break_starts_when_sitting_time_runs_out() {
         vec![Effect::StartBreak {
             kind: BreakKind::Short,
             duration: secs(2 * MIN),
+            exercise: 0,
         }]
     );
     assert_eq!(state.minutes_to_break(clock.now()), None);
