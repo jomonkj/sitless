@@ -21,12 +21,14 @@ allow = [
     "Unicode-3.0",
     "MPL-2.0",
     "CC0-1.0",
-    "BSL-1.0",
     "CDLA-Permissive-2.0",
     "0BSD",
     "Unlicense",
 ]
 confidence-threshold = 0.8
+# BSL-1.0 is allowed only for xxhash-rust (via notify, for config.toml hot
+# reload), not for every crate.
+exceptions = [{ allow = ["BSL-1.0"], crate = "xxhash-rust" }]
 
 [licenses.private]
 ignore = true
