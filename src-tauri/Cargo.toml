@@ -18,3 +18,11 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 sitless-core = { path = "../crates/sitless-core" }
 tokio = { version = "1", features = ["time"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFNumber"] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc"] }

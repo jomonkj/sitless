@@ -37,7 +37,7 @@ pub trait Platform {
 
 /// The engine events for one scheduler tick, in order: pushed OS
 /// notifications, then the idle time, then `Tick`.
-pub fn tick_events(platform: &mut impl Platform) -> Vec<Event> {
+pub fn tick_events<P: Platform + ?Sized>(platform: &mut P) -> Vec<Event> {
     let mut events: Vec<Event> = platform
         .drain_events()
         .into_iter()

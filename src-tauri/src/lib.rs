@@ -1,12 +1,17 @@
 //! Tauri shell: owns the tray and the pause window, feeds `Tick` into the
-//! engine once a second and applies its effects. All scheduling happens
+//! engine once a second (after the platform's sleep/lock events and idle
+//! time) and applies its effects. All scheduling happens
 //! here in Rust; the webview only draws the view state it is sent.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
-use sitless_core::{Clock, Config, Effect, Event, State, SystemClock, step};
+use sitless_core::{
+    Clock, Config, Effect, Event, Now, Platform, State, SystemClock, Wall, step, tick_events,
+};
+
+mod platform;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
@@ -37,7 +42,8 @@ impl Engine {
     }
 
     fn handle(&mut self, event: Event) -> Vec<Effect> {
-        let (state, effects) = step(&self.state, &event, self.clock.now());
+        let now = Now::new(self.clock.now(), wall_now());
+        let (state, effects) = step(&self.state, &event, now);
         self.state = state;
         effects
     }
@@ -51,8 +57,14 @@ impl Engine {
     }
 }
 
-/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS`
-/// overrides for trying the break loop without waiting 30 minutes.
+/// Local wall time, for local days only (never for durations).
+fn wall_now() -> Wall {
+    let now = chrono::Local::now();
+    Wall::new(now.timestamp(), now.offset().local_minus_utc())
+}
+
+/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS` /
+/// `SITLESS_IDLE_SECS` overrides for trying the break loop without waiting 30 minutes.
 /// Replaced by `config.toml` in a later ticket.
 fn config_from_env() -> Config {
     let secs = |name: &str| {
@@ -137,7 +149,7 @@ fn apply(app: &AppHandle, effect: &Effect) {
 }
 
 /// The scheduler: one tick a second, in Rust.
-fn spawn_scheduler(app: AppHandle, tray: Tray) {
+fn spawn_scheduler(app: AppHandle, tray: Tray, mut platform: Box<dyn Platform + Send>) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -147,7 +159,17 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
             let (effects, view) = {
                 let engine = app.state::<Mutex<Engine>>();
                 let mut engine = engine.lock().expect("engine lock");
-                (engine.handle(Event::Tick), engine.view())
+                let mut effects = Vec::new();
+                for event in tick_events(&mut *platform) {
+                    let was_stopped = engine.state.is_stopped();
+                    effects.extend(engine.handle(event));
+                    if !matches!(event, Event::Tick | Event::IdleFor(_))
+                        || was_stopped != engine.state.is_stopped()
+                    {
+                        log_presence(&event, &engine);
+                    }
+                }
+                (effects, engine.view())
             };
             for effect in &effects {
                 apply(&app, effect);
@@ -163,6 +185,21 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
             }
         }
     });
+}
+
+/// One log line per sleep/wake/lock/unlock, with the countdown after it,
+/// so a `pmset sleepnow` test can read the restart from the log.
+fn log_presence(event: &Event, engine: &Engine) {
+    let at = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let countdown = if engine.state.is_stopped() {
+        "countdown stopped".to_string()
+    } else {
+        match engine.view().minutes_to_break {
+            Some(m) => format!("next break in {m} min"),
+            None => "on a break".to_string(),
+        }
+    };
+    eprintln!("sitless: {at} {event:?}: {countdown}");
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
@@ -190,7 +227,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let tray = build_tray(app)?;
-            spawn_scheduler(app.handle().clone(), tray);
+            let platform = platform::start();
+            spawn_scheduler(app.handle().clone(), tray, platform);
             Ok(())
         })
         .build(tauri::generate_context!())
