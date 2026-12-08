@@ -1,3 +1,5 @@
+import HistoryWindow from "./HistoryWindow";
+import PainPrompt from "./PainPrompt";
 import { type ExerciseView, formatCountdown, useViewState } from "./viewState";
 
 const RING_R = 170;
@@ -88,5 +90,7 @@ export default function App() {
   if (hash.startsWith("#/pause")) {
     return <PauseScreen main={isMainScreen(hash)} />;
   }
+  if (hash.startsWith("#/pain")) return <PainPrompt />;
+  if (hash.startsWith("#/history")) return <HistoryWindow />;
   return null;
 }
