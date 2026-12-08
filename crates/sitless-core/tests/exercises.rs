@@ -123,7 +123,11 @@ fn turning_off_the_next_exercise_moves_the_warning_to_the_next_one_on() {
     let mut on = [true; 8];
     on[0] = false;
     on[1] = false;
-    let (state, _) = step(&state, &Event::ConfigChanged(quick(rotation(&on))), clock.now());
+    let (state, _) = step(
+        &state,
+        &Event::ConfigChanged(quick(rotation(&on))),
+        clock.now(),
+    );
     assert_eq!(state.next_exercise(), 2);
     clock.advance(Duration::from_secs(60));
     let (_, effects) = step(&state, &Event::Tick, clock.now());

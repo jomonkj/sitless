@@ -351,7 +351,9 @@ impl Tray {
         let _ = self
             .take
             .set_accelerator(Some(keys.take_break_shortcut.as_str()));
-        let _ = self.pause.set_accelerator(Some(keys.pause_shortcut.as_str()));
+        let _ = self
+            .pause
+            .set_accelerator(Some(keys.pause_shortcut.as_str()));
     }
 
     fn show_today(&self, stats: DayStats) {
@@ -804,7 +806,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
 
 /// Open `config.toml` in a text editor.
 #[tauri::command]
-fn open_config_file(config: tauri::State<'_, Mutex<config_file::ConfigFile>>) -> Result<(), String> {
+fn open_config_file(
+    config: tauri::State<'_, Mutex<config_file::ConfigFile>>,
+) -> Result<(), String> {
     let path = config.lock().expect("config lock").path().to_path_buf();
     // A .toml file often has no app of its own, so ask for a text editor.
     #[cfg(target_os = "macos")]
@@ -1053,7 +1057,10 @@ mod tests {
         engine.handle(Event::User(UserAction::TakeBreakNow));
         let view = engine.view();
         assert_eq!(view.break_kind, Some("long"));
-        assert_eq!(view.exercise.map(|e| e.name).as_deref(), Some("Walking break"));
+        assert_eq!(
+            view.exercise.map(|e| e.name).as_deref(),
+            Some("Walking break")
+        );
         assert_eq!(view.break_seconds_total, Some(600));
     }
 

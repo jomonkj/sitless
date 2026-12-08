@@ -25,9 +25,9 @@ fn arb_text(max: usize) -> impl Strategy<Value = String> {
     proptest::string::string_regex(&format!("\\PC{{1,{max}}}"))
         .expect("a valid regex")
         .prop_filter_map("not blank", |t: String| {
-        let t = t.trim().to_string();
-        (!t.is_empty()).then_some(t)
-    })
+            let t = t.trim().to_string();
+            (!t.is_empty()).then_some(t)
+        })
 }
 
 /// An exercise list as the parser keeps it: trimmed, names not used twice,

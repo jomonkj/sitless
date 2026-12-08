@@ -36,10 +36,13 @@ fn warning_shows_60_seconds_before_the_break() {
     let (state, effects) = tick_after(&clock, &state, secs(29 * MIN - 1));
     assert!(effects.is_empty());
     let (_, effects) = tick_after(&clock, &state, secs(1));
-    assert_eq!(effects, vec![Effect::ShowWarning {
+    assert_eq!(
+        effects,
+        vec![Effect::ShowWarning {
             starts_in: secs(60),
             exercise: 0
-        }]);
+        }]
+    );
 }
 
 #[test]
@@ -171,7 +174,10 @@ fn snooze_closes_the_break_and_brings_it_back_in_5_minutes() {
     assert_eq!(state.break_seconds_left(clock.now()), None);
     let (state, effects) = tick_after(&clock, &state, secs(1));
     assert!(effects.contains(&Effect::PlaySound(Sound::BreakStart)));
-    assert!(state.snooze_used(), "the snoozed break shows snooze as used");
+    assert!(
+        state.snooze_used(),
+        "the snoozed break shows snooze as used"
+    );
 }
 
 #[test]

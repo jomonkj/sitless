@@ -617,10 +617,9 @@ fn go_away(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
 fn come_back(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.phase = match (state.phase, reason) {
-        (
-            Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Quiet | Phase::NotStarted,
-            _,
-        ) => state.phase,
+        (Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Quiet | Phase::NotStarted, _) => {
+            state.phase
+        }
         (Phase::Away { locked: true, .. }, Reason::Sleep) => Phase::Away {
             asleep: false,
             locked: true,

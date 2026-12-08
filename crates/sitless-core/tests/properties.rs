@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use sitless_core::{
-    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Outcome, Rotation, State, UserAction,
-    step,
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Outcome, Rotation, State,
+    UserAction, step,
 };
 
 fn arb_config() -> impl Strategy<Value = Config> {
@@ -114,10 +114,8 @@ proptest! {
 
 /// A list of 1 to 64 exercises with at least one on.
 fn arb_rotation() -> impl Strategy<Value = Rotation> {
-    prop::collection::vec(any::<bool>(), 1..=Rotation::MAX).prop_filter_map(
-        "at least one exercise on",
-        |on| Rotation::new(&on),
-    )
+    prop::collection::vec(any::<bool>(), 1..=Rotation::MAX)
+        .prop_filter_map("at least one exercise on", |on| Rotation::new(&on))
 }
 
 proptest! {

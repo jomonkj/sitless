@@ -182,7 +182,10 @@ fn a_custom_exercise_survives_a_restart_trimmed() {
     s.exercises.list.push(ExerciseSetting {
         name: " Pelvic tilt ".into(),
         why: "From my physio.".into(),
-        steps: vec!["Flatten your back on a wall. ".into(), "Hold 5 seconds.".into()],
+        steps: vec![
+            "Flatten your back on a wall. ".into(),
+            "Hold 5 seconds.".into(),
+        ],
         on: true,
     });
     file.save(s).unwrap();
