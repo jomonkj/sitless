@@ -83,13 +83,64 @@ impl Default for Breaks {
 pub struct General {
     /// Look for a new version once a day. Sitless asks before it installs.
     pub check_for_updates: bool,
+    /// Open Sitless when the user signs in to this computer.
+    pub start_at_login: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
         Self {
             check_for_updates: true,
+            start_at_login: true,
         }
+    }
+}
+
+/// A break schedule offered on the first-run screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Preset {
+    /// Minutes of sitting before each break.
+    pub sitting_time: u32,
+    /// Minutes each short break lasts.
+    pub break_time: u32,
+    /// The one to pick if unsure.
+    pub recommended: bool,
+}
+
+/// The first-run schedules, recommended first.
+pub const PRESETS: [Preset; 3] = [
+    Preset {
+        sitting_time: 30,
+        break_time: 2,
+        recommended: true,
+    },
+    Preset {
+        sitting_time: 45,
+        break_time: 5,
+        recommended: false,
+    },
+    Preset {
+        sitting_time: 60,
+        break_time: 5,
+        recommended: false,
+    },
+];
+
+impl Preset {
+    /// `settings` with this schedule; every other setting is kept.
+    pub fn apply(&self, settings: Settings) -> Settings {
+        let mut s = settings;
+        s.breaks.sitting_time = self.sitting_time;
+        s.breaks.break_time = self.break_time;
+        s
+    }
+
+    /// The preset that `settings` uses, if any.
+    pub fn matching(settings: &Settings) -> Option<&'static Preset> {
+        PRESETS.iter().find(|p| {
+            p.sitting_time == settings.breaks.sitting_time
+                && p.break_time == settings.breaks.break_time
+        })
     }
 }
 
@@ -208,6 +259,7 @@ struct RawBreaks {
 #[serde(deny_unknown_fields, default)]
 struct RawGeneral {
     check_for_updates: Option<bool>,
+    start_at_login: Option<bool>,
 }
 
 /// Read `config.toml`. Never panics, whatever the input.
@@ -244,6 +296,10 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             .general
             .check_for_updates
             .unwrap_or(defaults.general.check_for_updates),
+        start_at_login: raw
+            .general
+            .start_at_login
+            .unwrap_or(defaults.general.start_at_login),
     };
     Ok(Settings { breaks, general })
 }
@@ -268,7 +324,9 @@ pub fn encode(settings: &Settings) -> String {
          \n\
          [general]\n\
          # Look for a new version once a day. Sitless asks before it installs.\n\
-         check_for_updates = {}\n",
+         check_for_updates = {}\n\
+         # Open Sitless when you sign in to this computer.\n\
+         start_at_login = {}\n",
         SITTING_TIME.min,
         SITTING_TIME.max,
         SITTING_TIME.step,
@@ -280,6 +338,7 @@ pub fn encode(settings: &Settings) -> String {
         IDLE_TIME.max,
         b.idle_time,
         g.check_for_updates,
+        g.start_at_login,
     )
 }
 
