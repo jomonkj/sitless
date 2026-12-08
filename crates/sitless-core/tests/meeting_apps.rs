@@ -31,7 +31,7 @@ fn slack_is_not_a_default_but_can_be_added() {
         Some("com.tinyspeck.slackmacgap")
     ));
     assert!(is_meeting_app(&apps, "slack", None));
-    assert!(is_meeting_app(&vec!["Slack".to_string()], "Slack", None));
+    assert!(is_meeting_app(&["Slack".to_string()], "Slack", None));
 }
 
 #[test]
