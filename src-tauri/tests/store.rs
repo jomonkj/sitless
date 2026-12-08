@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use sitless_core::Outcome;
-use sitless_core::data::{Day, DayStats};
+use sitless_core::data::{Day, DayStats, PainAnswer};
 use sitless_lib::store::{self, Store};
 
 fn day(s: &str) -> Day {
@@ -42,6 +42,43 @@ fn recorded_breaks_survive_reopening() {
     );
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"schema_version\": 2"), "{text}");
+}
+
+#[test]
+fn pain_answers_are_saved_at_once_and_asked_once_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.json");
+    let mut store = Store::open(path.clone());
+    let d = day("2026-12-08");
+    store.record(d, Outcome::Taken).unwrap();
+    assert!(store.should_ask_pain(d));
+    store.answer_pain(d, PainAnswer::Score(6)).unwrap();
+    let reopened = Store::open(path);
+    assert!(!reopened.should_ask_pain(d));
+    assert_eq!(reopened.today(d).pain, Some(6));
+}
+
+#[test]
+fn sitting_time_is_kept_in_memory_until_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.json");
+    let mut store = Store::open(path.clone());
+    let d = day("2026-12-08");
+    store.add_sitting(d, Duration::from_secs(120));
+    assert_eq!(store.today(d).sitting_secs, 120);
+    assert!(!path.exists(), "adding sitting time does not write");
+    store.save().unwrap();
+    assert_eq!(Store::open(path).today(d).sitting_secs, 120);
+}
+
+#[test]
+fn days_ending_reads_the_range_for_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("data.json"));
+    store.record(day("2026-12-07"), Outcome::Taken).unwrap();
+    let days = store.days_ending(day("2026-12-08"), 7);
+    assert_eq!(days.len(), 7);
+    assert_eq!(days[5], (day("2026-12-07"), store.today(day("2026-12-07"))));
 }
 
 #[test]

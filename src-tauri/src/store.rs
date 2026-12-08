@@ -3,10 +3,10 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sitless_core::Outcome;
-use sitless_core::data::{self, Day, DayStats, DecodeError, History};
+use sitless_core::data::{self, Day, DayStats, DecodeError, History, PainAnswer};
 
 /// Name of the data file inside the app data folder.
 pub const FILE_NAME: &str = "data.json";
@@ -78,7 +78,8 @@ fn remove_leftover_temp_files(path: &Path) {
     }
 }
 
-/// Break history kept in memory and saved after every change.
+/// Break history kept in memory. Breaks and pain answers are saved at
+/// once; sitting time is saved by [`Store::save`].
 #[derive(Debug)]
 pub struct Store {
     path: PathBuf,
@@ -146,6 +147,32 @@ impl Store {
     /// when the save fails.
     pub fn record(&mut self, day: Day, outcome: Outcome) -> io::Result<()> {
         self.history.record(day, outcome);
+        self.save()
+    }
+
+    /// Add sitting time in memory only; it is written by the next save.
+    pub fn add_sitting(&mut self, day: Day, time: Duration) {
+        self.history.add_sitting(day, time);
+    }
+
+    /// Whether to ask "How is your back today?" for `day`.
+    pub fn should_ask_pain(&self, day: Day) -> bool {
+        self.history.should_ask_pain(day)
+    }
+
+    /// Store the day's check-in answer and save.
+    pub fn answer_pain(&mut self, day: Day, answer: PainAnswer) -> io::Result<()> {
+        self.history.answer_pain(day, answer);
+        self.save()
+    }
+
+    /// The `count` days up to and including `end`, oldest first.
+    pub fn days_ending(&self, end: Day, count: usize) -> Vec<(Day, DayStats)> {
+        self.history.days_ending(end, count)
+    }
+
+    /// Write everything held in memory.
+    pub fn save(&self) -> io::Result<()> {
         if !self.writable {
             return Err(io::Error::other(format!(
                 "not saving to {}: {}",
