@@ -930,3 +930,130 @@ body,
   font-size: 13px;
   color: var(--error-text);
 }
+
+/* Sound and keys, theme, delete: from the prototype. */
+.settings {
+  --kbd-bg: #f7f8f7;
+  --danger: #b91c1c;
+  --danger-line: #fca5a5;
+  --seg-bg: #f1f4f2;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings {
+    --kbd-bg: #15211f;
+    --danger: #f87171;
+    --danger-line: #7f1d1d;
+    --seg-bg: #15211f;
+  }
+}
+
+.settings .volume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings .volume input {
+  width: 220px;
+  accent-color: var(--accent);
+}
+
+.settings .volume .num {
+  width: 40px;
+  text-align: right;
+  color: var(--muted);
+}
+
+.settings .subhead {
+  margin: 0;
+  padding: 18px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings .shortcut-row {
+  padding: 10px 0;
+}
+
+.settings .shortcut {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.settings kbd {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid var(--control-line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--kbd-bg);
+  white-space: nowrap;
+}
+
+.settings .link {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.settings .link.recording {
+  outline: 2px dashed var(--accent);
+  outline-offset: 1px;
+}
+
+.settings .segmented {
+  display: flex;
+  flex-shrink: 0;
+  background: var(--seg-bg);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.settings .segmented button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--muted);
+}
+
+.settings .segmented button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(24, 33, 31, 0.15);
+}
+
+.settings .delete-row {
+  padding: 18px 0;
+  border-bottom: 0;
+}
+
+.settings .danger {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+  border: 1px solid var(--danger-line);
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.settings .danger.confirm {
+  border: 0;
+  background: #b91c1c;
+  color: #ffffff;
+}
