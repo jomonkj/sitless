@@ -194,6 +194,55 @@ fn snooze_while_sitting_does_nothing() {
 }
 
 #[test]
+fn first_skip_press_only_arms_the_confirm() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    assert!(!state.skip_armed());
+    let (state, effects) = step(&state, &user(UserAction::Skip), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(state.skip_armed());
+    assert_eq!(state.break_seconds_left(clock.now()), Some(110));
+}
+
+#[test]
+fn second_skip_press_in_the_same_break_skips_it() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    clock.advance(secs(3));
+    let (state, effects) = step(&state, &user(UserAction::Skip), clock.now());
+    assert_eq!(
+        effects,
+        vec![Effect::EndBreak {
+            outcome: Outcome::Skipped
+        }]
+    );
+    assert_eq!(state.minutes_to_break(clock.now()), Some(30));
+    assert!(!state.skip_armed());
+}
+
+#[test]
+fn an_armed_skip_does_not_carry_into_the_next_break() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    let (state, _) = tick_after(&clock, &state, secs(2 * MIN));
+    let (state, _) = tick_after(&clock, &state, secs(30 * MIN));
+    assert!(!state.skip_armed());
+    let (state, effects) = step(&state, &user(UserAction::Skip), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(state.break_seconds_left(clock.now()).is_some());
+}
+
+#[test]
+fn skip_while_sitting_does_nothing() {
+    let (clock, state) = start();
+    let (next, effects) = step(&state, &user(UserAction::Skip), clock.now());
+    assert!(effects.is_empty());
+    assert_eq!(next, state);
+}
+
+#[test]
 fn warning_can_be_turned_off() {
     let clock = FakeClock::new();
     let config = Config {

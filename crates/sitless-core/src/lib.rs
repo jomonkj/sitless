@@ -50,6 +50,8 @@ pub enum UserAction {
     TakeBreakNow,
     /// Push the current break back by `Config::snooze`. Once per break.
     Snooze,
+    /// **Skip break**: the first press arms the confirm, the second skips.
+    Skip,
 }
 
 /// Sounds the shell can play.
@@ -87,12 +89,18 @@ pub enum Outcome {
     Taken,
     /// Pushed back by a snooze; the same break comes back later.
     Snoozed,
+    /// The user confirmed **Skip break**.
+    Skipped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Sitting { break_due: Mono, warned: bool },
-    OnBreak { kind: BreakKind, ends: Mono },
+    OnBreak {
+        kind: BreakKind,
+        ends: Mono,
+        skip_armed: bool,
+    },
 }
 
 /// Engine state.
@@ -128,6 +136,17 @@ impl State {
         self.snooze_used
     }
 
+    /// **Skip break** was pressed once in this break; the next press skips it.
+    pub fn skip_armed(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::OnBreak {
+                skip_armed: true,
+                ..
+            }
+        )
+    }
+
     /// Whole seconds (rounded up) left in the current break, or `None` while sitting.
     pub fn break_seconds_left(&self, now: Mono) -> Option<u64> {
         match self.phase {
@@ -160,6 +179,21 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
                 (next, effects)
             }
             _ => (*state, Vec::new()),
+        },
+        Event::User(UserAction::Skip) => match state.phase {
+            Phase::OnBreak {
+                skip_armed: true, ..
+            } => end_break(state, now, Outcome::Skipped),
+            Phase::OnBreak { kind, ends, .. } => {
+                let mut next = *state;
+                next.phase = Phase::OnBreak {
+                    kind,
+                    ends,
+                    skip_armed: true,
+                };
+                (next, Vec::new())
+            }
+            Phase::Sitting { .. } => (*state, Vec::new()),
         },
     }
 }
@@ -203,6 +237,7 @@ fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
     next.phase = Phase::OnBreak {
         kind,
         ends: now + duration,
+        skip_armed: false,
     };
     effects.push(Effect::StartBreak { kind, duration });
     effects.push(Effect::PlaySound(Sound::BreakStart));
