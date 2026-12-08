@@ -169,3 +169,304 @@ body,
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
+
+/* Settings window (layout and colours from the prototype). */
+.settings {
+  --text: #18211f;
+  --muted: #5c6965;
+  --line: #e6eae7;
+  --row-line: #eef1ef;
+  --control-line: #d3d9d5;
+  --panel: #f7f8f7;
+  --surface: #ffffff;
+  --accent: #0f766e;
+  --switch-off: #b9c4bf;
+  --note-bg: #f0faf7;
+  --note-line: #cdebe3;
+  --note-text: #134e48;
+  --error-bg: #fdf3f1;
+  --error-line: #f1c9c1;
+  --error-text: #7a2617;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings {
+    --text: #e6efec;
+    --muted: #a9bdb7;
+    --line: #2a3633;
+    --row-line: #23302d;
+    --control-line: #3a4744;
+    --panel: #15211f;
+    --surface: #0f1a18;
+    --accent: #2dd4bf;
+    --switch-off: #4a5855;
+    --note-bg: #10302b;
+    --note-line: #1d4a43;
+    --note-text: #b6ece0;
+    --error-bg: #3a1a14;
+    --error-line: #6b2c20;
+    --error-text: #ffd2c7;
+  }
+}
+
+.settings button {
+  font-family: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+
+.settings button:focus-visible {
+  outline: 2px solid #2dd4bf;
+  outline-offset: 2px;
+}
+
+.settings button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.settings .num {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-head h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.settings .icon {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.settings nav {
+  width: 210px;
+  flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings nav button {
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--muted);
+}
+
+.settings nav button[aria-current="page"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(24, 33, 31, 0.12);
+}
+
+.settings-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 28px 24px;
+}
+
+.settings .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--row-line);
+}
+
+.settings .row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings .row-label {
+  font-weight: 600;
+}
+
+.settings .row-help,
+.settings .footnote {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.settings .footnote {
+  margin: 0;
+  padding: 14px 0;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.stepper button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: var(--panel);
+  font-size: 18px;
+}
+
+.stepper output {
+  width: 84px;
+  text-align: center;
+  font-weight: 600;
+}
+
+.switch {
+  width: 52px;
+  height: 32px;
+  border-radius: 999px;
+  border: 0;
+  padding: 3px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  background: var(--switch-off);
+}
+
+.switch[aria-checked="true"] {
+  justify-content: flex-end;
+  background: var(--accent);
+}
+
+.switch .knob {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.settings .note,
+.config-error {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px;
+  margin-top: 14px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.settings .note {
+  background: var(--note-bg);
+  border: 1px solid var(--note-line);
+  color: var(--note-text);
+}
+
+.settings .note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.config-error {
+  flex-direction: column;
+  gap: 4px;
+  background: var(--error-bg);
+  border: 1px solid var(--error-line);
+  color: var(--error-text);
+}
+
+.config-error .row-help {
+  color: inherit;
+}
+
+.settings .block {
+  padding: 18px 0 14px;
+  border-bottom: 1px solid var(--row-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings .path {
+  display: block;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.settings .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings .secondary {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--switch-off);
+  background: var(--surface);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.settings .toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 48px);
+}
+
+.settings .toast span {
+  display: block;
+  background: #18211f;
+  color: #ffffff;
+  padding: 12px 18px;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(24, 33, 31, 0.3);
+}

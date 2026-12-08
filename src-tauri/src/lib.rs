@@ -4,6 +4,7 @@
 
 pub mod config_file;
 mod monitors;
+mod settings;
 pub mod store;
 
 use std::sync::Mutex;
@@ -12,11 +13,12 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::Serialize;
 use sitless_core::data::{Day, DayStats};
+use sitless_core::settings::Settings;
 use sitless_core::{
     BUILTIN_EXERCISES, Clock, Config, Effect, Event, SAFETY_LINE, State, SystemClock, step,
 };
 use store::Store;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
@@ -24,6 +26,7 @@ use tauri::{
 
 const PAUSE_PREFIX: &str = "pause-";
 const VIEW_STATE_EVENT: &str = "view-state";
+const MENU_SETTINGS: &str = "settings";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -53,9 +56,9 @@ struct Engine {
 }
 
 impl Engine {
-    fn new() -> Self {
+    fn new(config: Config) -> Self {
         let clock = SystemClock::new();
-        let state = State::new(config_from_env(), clock.now());
+        let state = State::new(config, clock.now());
         Self {
             clock,
             state,
@@ -95,10 +98,10 @@ impl Engine {
     }
 }
 
-/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS`
-/// overrides for trying the break loop without waiting 30 minutes.
-/// Replaced by `config.toml` in a later ticket.
-fn config_from_env() -> Config {
+/// The schedule for `settings`, with `SITLESS_SITTING_SECS` /
+/// `SITLESS_BREAK_SECS` overrides for trying the break loop without
+/// waiting 15 minutes or more.
+fn schedule(settings: &Settings) -> Config {
     let secs = |name: &str| {
         std::env::var(name)
             .ok()
@@ -106,7 +109,7 @@ fn config_from_env() -> Config {
             .filter(|&s| s > 0)
             .map(Duration::from_secs)
     };
-    let default = Config::default();
+    let default = settings.schedule();
     Config {
         sitting: secs("SITLESS_SITTING_SECS").unwrap_or(default.sitting),
         short_break: secs("SITLESS_BREAK_SECS").unwrap_or(default.short_break),
@@ -119,14 +122,24 @@ fn local_today() -> Day {
     Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
 }
 
-/// Where `data.json` lives: the app data folder, or `SITLESS_DATA_DIR`
-/// (for trying the app without touching real data).
-fn data_path(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
-    let dir = match std::env::var_os("SITLESS_DATA_DIR") {
-        Some(dir) => dir.into(),
-        None => app.path().app_data_dir()?,
-    };
-    Ok(dir.join(store::FILE_NAME))
+/// Where `data.json` and `config.toml` live: the app data folder, or
+/// `SITLESS_DATA_DIR` (for trying the app without touching real data).
+fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
+    match std::env::var_os("SITLESS_DATA_DIR") {
+        Some(dir) => Ok(dir.into()),
+        None => app.path().app_data_dir(),
+    }
+}
+
+/// Use new settings from now on.
+fn set_schedule(app: &AppHandle, settings: &Settings) {
+    let engine = app.state::<Mutex<Engine>>();
+    let mut engine = engine.lock().expect("engine lock");
+    let effects = engine.handle(Event::ConfigChanged(schedule(settings)));
+    drop(engine);
+    for effect in &effects {
+        apply(app, effect);
+    }
 }
 
 fn today_label(stats: DayStats) -> String {
@@ -329,6 +342,14 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
     });
 }
 
+fn on_menu(app: &AppHandle, event: MenuEvent) {
+    if event.id().as_ref() == MENU_SETTINGS
+        && let Err(e) = settings::open_window(app)
+    {
+        eprintln!("sitless: could not open settings: {e}");
+    }
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
     let today = MenuItem::with_id(
@@ -339,12 +360,18 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
+    let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
+    let separator2 = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
-    let menu = Menu::with_items(app, &[&status, &today, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&status, &today, &separator, &settings, &separator2, &quit],
+    )?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Sitless")
         .menu(&menu)
-        .show_menu_on_left_click(true);
+        .show_menu_on_left_click(true)
+        .on_menu_event(on_menu);
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -359,13 +386,30 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(Mutex::new(Engine::new()))
+        .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(PauseWindows::default()))
-        .invoke_handler(tauri::generate_handler![get_view_state])
+        .invoke_handler(tauri::generate_handler![
+            get_view_state,
+            settings::get_settings,
+            settings::save_settings,
+            settings::export_settings,
+            settings::import_settings,
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let path = data_path(app.handle())?;
+            let dir = data_dir(app.handle())?;
+            let config_path = dir.join(settings::FILE_NAME);
+            let config = settings::open_file(config_path.clone());
+            app.manage(Mutex::new(Engine::new(schedule(config.settings()))));
+            app.manage(Mutex::new(config));
+            match settings::watch(app.handle(), config_path) {
+                Ok(watcher) => {
+                    app.manage(watcher);
+                }
+                Err(e) => eprintln!("sitless: config.toml changes will not reload: {e}"),
+            }
+            let path = dir.join(store::FILE_NAME);
             let store = Store::open(path.clone());
             match store.problem() {
                 Some(problem) => eprintln!("sitless: {}: {problem}", path.display()),

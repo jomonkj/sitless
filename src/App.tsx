@@ -1,3 +1,4 @@
+import SettingsWindow from "./SettingsWindow";
 import { type ExerciseView, formatCountdown, useViewState } from "./viewState";
 
 const RING_R = 170;
@@ -87,6 +88,9 @@ export default function App() {
   const hash = window.location.hash;
   if (hash.startsWith("#/pause")) {
     return <PauseScreen main={isMainScreen(hash)} />;
+  }
+  if (hash.startsWith("#/settings")) {
+    return <SettingsWindow />;
   }
   return null;
 }

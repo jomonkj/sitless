@@ -20,3 +20,5 @@ sitless-core = { path = "../crates/sitless-core" }
 tokio = { version = "1", features = ["time"] }
 tempfile = "3.27.0"
 jiff = "1.1.0"
+notify-debouncer-full = "0.8.0"
+tauri-plugin-dialog = "2"
