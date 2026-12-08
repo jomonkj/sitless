@@ -29,6 +29,68 @@ impl Add<Duration> for Mono {
     }
 }
 
+/// Local wall-clock time: Unix seconds plus the UTC offset in force. The
+/// engine uses it only to tell local days apart (active days, the midnight
+/// reset); it never measures a duration with it, so clock changes, time
+/// zones and DST cannot shorten or skip a break.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wall {
+    unix_secs: i64,
+    utc_offset_secs: i32,
+}
+
+impl Wall {
+    pub fn new(unix_secs: i64, utc_offset_secs: i32) -> Self {
+        Self {
+            unix_secs,
+            utc_offset_secs,
+        }
+    }
+
+    pub fn unix_secs(self) -> i64 {
+        self.unix_secs
+    }
+
+    pub fn utc_offset_secs(self) -> i32 {
+        self.utc_offset_secs
+    }
+
+    /// The same offset, `secs` later.
+    pub fn plus_secs(self, secs: i64) -> Self {
+        Self::new(self.unix_secs.saturating_add(secs), self.utc_offset_secs)
+    }
+
+    /// Days since 1970-01-01 in local time.
+    pub fn local_day(self) -> i64 {
+        self.unix_secs
+            .saturating_add(i64::from(self.utc_offset_secs))
+            .div_euclid(86_400)
+    }
+}
+
+/// The time of one engine step: monotonic time for durations and, when the
+/// shell knows it, wall time for local days.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Now {
+    pub mono: Mono,
+    pub wall: Option<Wall>,
+}
+
+impl Now {
+    pub fn new(mono: Mono, wall: Wall) -> Self {
+        Self {
+            mono,
+            wall: Some(wall),
+        }
+    }
+}
+
+impl From<Mono> for Now {
+    fn from(mono: Mono) -> Self {
+        Self { mono, wall: None }
+    }
+}
+
 /// Anything that can tell the engine what time it is.
 pub trait Clock {
     fn now(&self) -> Mono;

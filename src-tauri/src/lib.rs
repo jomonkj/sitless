@@ -1,10 +1,12 @@
 //! Tauri shell: owns the tray, the warning window, the pause windows (one
-//! per monitor), the global shortcuts and the sounds. It feeds `Tick` into
-//! the engine once a second, forwards the user's clicks and key presses as
+//! per monitor), the global shortcuts and the sounds. Once a second it
+//! feeds the platform's sleep/lock events, the idle time and a `Tick` into
+//! the engine; it forwards the user's clicks and key presses as
 //! `UserAction`s, and applies the effects. All scheduling happens here in
 //! Rust; the webview only draws the view state it is sent.
 
 mod monitors;
+mod platform;
 mod sound;
 pub mod store;
 mod updates;
@@ -17,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
 use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
-    BUILTIN_EXERCISES, Clock, Config, Effect, Event, SAFETY_LINE, State, SystemClock, UserAction,
-    step,
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State,
+    SystemClock, UserAction, Wall, step, tick_events,
 };
 use store::Store;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -83,7 +85,8 @@ impl Engine {
     }
 
     fn handle(&mut self, event: Event) -> Vec<Effect> {
-        let (state, effects) = step(&self.state, &event, self.clock.now());
+        let now = Now::new(self.clock.now(), wall_now());
+        let (state, effects) = step(&self.state, &event, now);
         self.state = state;
         for effect in &effects {
             match effect {
@@ -126,8 +129,14 @@ fn exercise_name(index: usize) -> &'static str {
     BUILTIN_EXERCISES.get(index).map_or("", |e| e.name)
 }
 
-/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS`
-/// overrides for trying the break loop without waiting 30 minutes.
+/// Local wall time, for local days only (never for durations).
+fn wall_now() -> Wall {
+    let now = jiff::ZonedDateTime::now();
+    Wall::new(now.timestamp().as_second(), now.offset().seconds())
+}
+
+/// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS` /
+/// `SITLESS_IDLE_SECS` overrides for trying the break loop without waiting 30 minutes.
 /// Replaced by `config.toml` in a later ticket.
 fn config_from_env() -> Config {
     let secs = |name: &str| {
@@ -141,6 +150,7 @@ fn config_from_env() -> Config {
     Config {
         sitting: secs("SITLESS_SITTING_SECS").unwrap_or(default.sitting),
         short_break: secs("SITLESS_BREAK_SECS").unwrap_or(default.short_break),
+        idle_limit: secs("SITLESS_IDLE_SECS").unwrap_or(default.idle_limit),
         ..default
     }
 }
@@ -407,13 +417,29 @@ fn apply(app: &AppHandle, effect: &Effect) {
     }
 }
 
-/// Run one event through the engine, apply its effects, and send the new
-/// view to the tray and the webviews if it changed.
+/// Run one event through the engine; see [`dispatch_all`].
 fn dispatch(app: &AppHandle, event: Event) {
+    dispatch_all(app, [event]);
+}
+
+/// Run events through the engine in order, apply their effects, and send
+/// the new view to the tray and the webviews if it changed.
+fn dispatch_all(app: &AppHandle, events: impl IntoIterator<Item = Event>) {
     let (effects, view, tray_changed, view_changed) = {
         let engine = app.state::<Mutex<Engine>>();
         let mut engine = engine.lock().expect("engine lock");
-        let effects = engine.handle(event);
+        let mut effects = Vec::new();
+        for event in events {
+            let was_stopped = engine.state.is_stopped();
+            effects.extend(engine.handle(event));
+            if matches!(
+                event,
+                Event::Sleep | Event::Wake | Event::Lock | Event::Unlock
+            ) || was_stopped != engine.state.is_stopped()
+            {
+                log_presence(&event, &engine);
+            }
+        }
         let view = engine.view();
         let old = engine.last_view.replace(view.clone());
         let tray_changed = old.as_ref().map(tray_labels) != Some(tray_labels(&view));
@@ -455,14 +481,14 @@ fn toggle_pause(app: &AppHandle) {
 }
 
 /// The scheduler: one tick a second, in Rust.
-fn spawn_scheduler(app: AppHandle) {
+fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_today = None;
         loop {
             interval.tick().await;
-            dispatch(&app, Event::Tick);
+            dispatch_all(&app, tick_events(&mut *platform));
             // Refresh after a break is recorded and when the day changes.
             let today = {
                 let store = app.state::<Mutex<Store>>();
@@ -492,6 +518,21 @@ fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri:
         }
         _ => {}
     }
+}
+
+/// One log line per sleep/wake/lock/unlock, with the countdown after it,
+/// so a `pmset sleepnow` test can read the restart from the log.
+fn log_presence(event: &Event, engine: &Engine) {
+    let at = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
+    let countdown = if engine.state.is_stopped() {
+        "countdown stopped".to_string()
+    } else {
+        match engine.view().minutes_to_break {
+            Some(m) => format!("next break in {m} min"),
+            None => "on a break".to_string(),
+        }
+    };
+    eprintln!("sitless: {at} {event:?}: {countdown}");
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
@@ -613,7 +654,8 @@ pub fn run() {
             app.manage(tray);
             #[cfg(desktop)]
             register_shortcuts(app);
-            spawn_scheduler(app.handle().clone());
+            let platform = platform::start();
+            spawn_scheduler(app.handle().clone(), platform);
             updates::spawn_daily_check(app.handle().clone());
             Ok(())
         })

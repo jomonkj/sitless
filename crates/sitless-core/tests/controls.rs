@@ -374,3 +374,75 @@ fn a_snoozed_break_keeps_its_exercise_and_a_skipped_one_moves_on() {
     let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
     assert_eq!(state.next_exercise(), 1);
 }
+
+#[test]
+fn sleep_or_lock_hides_the_warning() {
+    for away in [Event::Sleep, Event::Lock] {
+        let (clock, state) = start();
+        let (state, _) = tick_after(&clock, &state, secs(29 * MIN + 10));
+        let (_, effects) = step(&state, &away, clock.now());
+        assert_eq!(effects, vec![Effect::HideWarning], "{away:?}");
+    }
+}
+
+#[test]
+fn an_idle_reset_hides_the_warning_and_frees_the_snooze() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    let (state, _) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert!(state.snooze_used());
+    let (state, effects) = tick_after(&clock, &state, secs(4 * MIN + 10));
+    assert!(
+        matches!(effects[..], [Effect::ShowWarning { .. }]),
+        "{effects:?}"
+    );
+    let (state, effects) = step(&state, &Event::IdleFor(secs(2 * MIN)), clock.now());
+    assert_eq!(effects, vec![Effect::HideWarning]);
+    assert!(!state.snooze_used());
+    assert_eq!(state.minutes_to_break(clock.now()), Some(30));
+}
+
+#[test]
+fn a_pause_is_not_ended_by_sleep_wake_lock_or_idle() {
+    let (clock, state) = start();
+    let (mut state, _) = step(&state, &user(UserAction::Pause), clock.now());
+    for event in [
+        Event::Sleep,
+        Event::Wake,
+        Event::Lock,
+        Event::Unlock,
+        Event::IdleFor(secs(10 * MIN)),
+    ] {
+        let (next, effects) = step(&state, &event, clock.now());
+        assert!(effects.is_empty(), "{event:?}: {effects:?}");
+        assert!(next.is_paused(), "{event:?} ended the pause");
+        state = next;
+    }
+    let (state, _) = tick_after(&clock, &state, secs(60 * MIN));
+    assert!(!state.is_paused());
+}
+
+#[test]
+fn leaving_during_a_break_counts_it_as_taken_and_moves_the_exercise_on() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    let (state, effects) = step(&state, &Event::Lock, clock.now());
+    assert_eq!(
+        effects,
+        vec![Effect::EndBreak {
+            outcome: Outcome::Taken
+        }]
+    );
+    assert_eq!(state.breaks_taken_today(), 1);
+    assert_eq!(state.next_exercise(), 1);
+}
+
+#[test]
+fn a_skipped_break_is_not_counted_as_taken() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    assert_eq!(state.breaks_taken_today(), 0);
+    assert_eq!(state.breaks_since_long_break(), 0);
+}

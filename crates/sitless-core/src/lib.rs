@@ -7,18 +7,22 @@
 mod clock;
 pub mod data;
 mod exercises;
+mod platform;
 pub mod update;
 
 use std::time::Duration;
 
-pub use clock::{Clock, FakeClock, Mono, SystemClock};
+pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
 pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
+pub use platform::{FakePlatform, Platform, SystemEvent, tick_events};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     pub sitting: Duration,
     pub short_break: Duration,
+    /// Time without input that counts as a break.
+    pub idle_limit: Duration,
     /// How long before a break the warning appears; `None` turns it off.
     pub warning: Option<Duration>,
     /// How far **Snooze** pushes a break back.
@@ -32,6 +36,7 @@ impl Default for Config {
         Self {
             sitting: Duration::from_secs(30 * 60),
             short_break: Duration::from_secs(2 * 60),
+            idle_limit: Duration::from_secs(2 * 60),
             warning: Some(Duration::from_secs(60)),
             snooze: Duration::from_secs(5 * 60),
             pause: Duration::from_secs(60 * 60),
@@ -44,6 +49,17 @@ impl Default for Config {
 pub enum Event {
     /// Time passed; sent by the shell about once a second.
     Tick,
+    /// Time since the last keyboard or mouse input. The shell sends it
+    /// before each `Tick`.
+    IdleFor(Duration),
+    /// The computer is going to sleep.
+    Sleep,
+    /// The computer woke from sleep.
+    Wake,
+    /// The screen locked.
+    Lock,
+    /// The screen unlocked.
+    Unlock,
     /// The user pressed a button, a tray item or a shortcut.
     User(UserAction),
 }
@@ -102,7 +118,7 @@ pub enum Effect {
 /// How a break ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The break ran to 0:00.
+    /// The break ran to 0:00, or the user left the computer during it.
     Taken,
     /// Pushed back by a snooze; the same break comes back later.
     Snoozed,
@@ -112,14 +128,25 @@ pub enum Outcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
-    Sitting { break_due: Mono, warned: bool },
+    Sitting {
+        break_due: Mono,
+        warned: bool,
+    },
     OnBreak {
         kind: BreakKind,
         ends: Mono,
         exercise: usize,
         skip_armed: bool,
     },
-    Paused { until: Mono },
+    /// Reminders are off until `until` or **Resume**.
+    Paused {
+        until: Mono,
+    },
+    /// The countdown is stopped until the computer is awake and unlocked.
+    Away {
+        asleep: bool,
+        locked: bool,
+    },
 }
 
 /// Engine state.
@@ -131,6 +158,10 @@ pub struct State {
     snooze_used: bool,
     /// Index into `BUILTIN_EXERCISES` for the next break.
     next_exercise: usize,
+    breaks_since_long_break: u32,
+    /// Local day of the last step that carried wall time.
+    today: Option<i64>,
+    breaks_taken_today: u32,
 }
 
 impl State {
@@ -140,6 +171,9 @@ impl State {
             phase: sitting_from(&config, now),
             snooze_used: false,
             next_exercise: 0,
+            breaks_since_long_break: 0,
+            today: None,
+            breaks_taken_today: 0,
         }
     }
 
@@ -148,7 +182,7 @@ impl State {
     pub fn current_exercise(&self) -> Option<usize> {
         match self.phase {
             Phase::OnBreak { exercise, .. } => Some(exercise),
-            Phase::Sitting { .. } | Phase::Paused { .. } => None,
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => None,
         }
     }
 
@@ -157,8 +191,19 @@ impl State {
         self.next_exercise
     }
 
+    /// Breaks taken since local midnight.
+    pub fn breaks_taken_today(&self) -> u32 {
+        self.breaks_taken_today
+    }
+
+    /// Short breaks taken since the last long break. Idle resets do not count.
+    pub fn breaks_since_long_break(&self) -> u32 {
+        self.breaks_since_long_break
+    }
+
     /// Whole minutes (rounded up) until the next break, or `None` during a
-    /// break or a pause.
+    /// break or a pause. While the countdown is stopped (sleep or lock) this
+    /// is the full sitting time, because that is where it restarts.
     pub fn minutes_to_break(&self, now: Mono) -> Option<u64> {
         self.seconds_to_break(now).map(|s| s.div_ceil(60))
     }
@@ -168,8 +213,14 @@ impl State {
     pub fn seconds_to_break(&self, now: Mono) -> Option<u64> {
         match self.phase {
             Phase::Sitting { break_due, .. } => Some(ceil_secs(break_due.saturating_since(now))),
+            Phase::Away { .. } => Some(ceil_secs(self.config.sitting)),
             Phase::OnBreak { .. } | Phase::Paused { .. } => None,
         }
+    }
+
+    /// True while sleep or lock has stopped the countdown.
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.phase, Phase::Away { .. })
     }
 
     /// Reminders are paused.
@@ -193,12 +244,30 @@ impl State {
         )
     }
 
-    /// Whole seconds (rounded up) left in the current break, or `None` while sitting.
+    /// Whole seconds (rounded up) left in the current break, or `None` outside a break.
     pub fn break_seconds_left(&self, now: Mono) -> Option<u64> {
         match self.phase {
-            Phase::Sitting { .. } | Phase::Paused { .. } => None,
             Phase::OnBreak { ends, .. } => Some(ceil_secs(ends.saturating_since(now))),
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => None,
         }
+    }
+
+    /// Starts a new local day when the date differs from the last one seen,
+    /// in either direction (midnight, a time-zone change, a clock change).
+    fn on_day(&self, wall: Option<Wall>) -> State {
+        let mut next = *self;
+        if let Some(day) = wall.map(Wall::local_day)
+            && self.today != Some(day)
+        {
+            next.today = Some(day);
+            next.breaks_taken_today = 0;
+        }
+        next
+    }
+
+    /// The warning is showing.
+    fn warned(&self) -> bool {
+        matches!(self.phase, Phase::Sitting { warned: true, .. })
     }
 }
 
@@ -207,15 +276,34 @@ fn ceil_secs(d: Duration) -> u64 {
 }
 
 /// The reducer: next state and effects for `event` at time `now`.
-pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
+///
+/// `now` is a [`Mono`] or a [`Now`] that also carries wall time. Wall time
+/// only decides the local day; every duration uses `now.mono`.
+pub fn step(state: &State, event: &Event, now: impl Into<Now>) -> (State, Vec<Effect>) {
+    let now = now.into();
+    let state = &state.on_day(now.wall);
+    let now = now.mono;
     match event {
         Event::Tick => tick(state, now),
-        Event::User(UserAction::DismissWarning) => (*state, vec![Effect::HideWarning]),
-        Event::User(UserAction::TakeBreakNow) => match state.phase {
-            Phase::Sitting { .. } | Phase::Paused { .. } => begin_break(state, now),
+        Event::IdleFor(idle) => idle_for(state, *idle, now),
+        Event::Sleep => go_away(state, Reason::Sleep, now),
+        Event::Wake => come_back(state, Reason::Sleep, now),
+        Event::Lock => go_away(state, Reason::Lock, now),
+        Event::Unlock => come_back(state, Reason::Lock, now),
+        Event::User(action) => user(state, *action, now),
+    }
+}
+
+fn user(state: &State, action: UserAction, now: Mono) -> (State, Vec<Effect>) {
+    match action {
+        UserAction::DismissWarning => (*state, vec![Effect::HideWarning]),
+        UserAction::TakeBreakNow => match state.phase {
             Phase::OnBreak { .. } => (*state, Vec::new()),
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+                begin_break(state, now)
+            }
         },
-        Event::User(UserAction::Snooze) => match state.phase {
+        UserAction::Snooze => match state.phase {
             Phase::OnBreak { .. } if !state.snooze_used => {
                 let (mut next, effects) = end_break(state, now, Outcome::Snoozed);
                 next.phase = Phase::Sitting {
@@ -226,7 +314,7 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
             }
             _ => (*state, Vec::new()),
         },
-        Event::User(UserAction::Skip) => match state.phase {
+        UserAction::Skip => match state.phase {
             Phase::OnBreak {
                 skip_armed: true, ..
             } => end_break(state, now, Outcome::Skipped),
@@ -245,9 +333,11 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
                 };
                 (next, Vec::new())
             }
-            Phase::Sitting { .. } | Phase::Paused { .. } => (*state, Vec::new()),
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+                (*state, Vec::new())
+            }
         },
-        Event::User(UserAction::Pause) => match state.phase {
+        UserAction::Pause => match state.phase {
             Phase::Sitting { warned, .. } => {
                 let mut next = *state;
                 next.phase = Phase::Paused {
@@ -263,26 +353,101 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
                 (next, effects)
             }
             // The pause screen has its own Snooze and Skip; a pause there
-            // would be a skip without the confirm.
-            Phase::OnBreak { .. } | Phase::Paused { .. } => (*state, Vec::new()),
+            // would be a skip without the confirm. Away, nobody can press it.
+            Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+                (*state, Vec::new())
+            }
         },
-        Event::User(UserAction::Resume) => match state.phase {
-            Phase::Paused { .. } => resume(state, now),
+        UserAction::Resume => match state.phase {
+            Phase::Paused { .. } => restart_sitting(state, now),
             _ => (*state, Vec::new()),
         },
     }
 }
 
-fn resume(state: &State, now: Mono) -> (State, Vec<Effect>) {
+/// Why the countdown is stopped.
+#[derive(Clone, Copy)]
+enum Reason {
+    Sleep,
+    Lock,
+}
+
+/// Sleep or lock stops the countdown. A break in progress ends as taken:
+/// the user has left the computer. A pause keeps running on its own clock.
+fn go_away(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
+    let (mut next, effects, (mut asleep, mut locked)) = match state.phase {
+        Phase::Paused { .. } => return (*state, Vec::new()),
+        Phase::Away { asleep, locked } => (*state, Vec::new(), (asleep, locked)),
+        Phase::OnBreak { .. } => {
+            let (next, effects) = end_break(state, now, Outcome::Taken);
+            (next, effects, (false, false))
+        }
+        Phase::Sitting { warned, .. } => {
+            let effects = if warned {
+                vec![Effect::HideWarning]
+            } else {
+                Vec::new()
+            };
+            (*state, effects, (false, false))
+        }
+    };
+    match reason {
+        Reason::Sleep => asleep = true,
+        Reason::Lock => locked = true,
+    }
+    next.phase = Phase::Away { asleep, locked };
+    (next, effects)
+}
+
+/// Wake or unlock. Once the computer is both awake and unlocked, the
+/// countdown restarts from the full sitting time. A wake or unlock with no
+/// matching sleep or lock (a missed notification) also restarts it.
+fn come_back(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.phase = match (state.phase, reason) {
+        (Phase::OnBreak { .. } | Phase::Paused { .. }, _) => state.phase,
+        (Phase::Away { locked: true, .. }, Reason::Sleep) => Phase::Away {
+            asleep: false,
+            locked: true,
+        },
+        (Phase::Away { asleep: true, .. }, Reason::Lock) => Phase::Away {
+            asleep: true,
+            locked: false,
+        },
+        (Phase::Sitting { .. } | Phase::Away { .. }, _) => {
+            return restart_sitting(state, now);
+        }
+    };
+    (next, Vec::new())
+}
+
+/// Idle at or over the limit is a completed break: the sitting countdown
+/// restarts from full. It is not a taken break, so it is not counted.
+fn idle_for(state: &State, idle: Duration, now: Mono) -> (State, Vec<Effect>) {
+    match state.phase {
+        Phase::Sitting { .. } if idle >= state.config.idle_limit => restart_sitting(state, now),
+        _ => (*state, Vec::new()),
+    }
+}
+
+/// A fresh sitting countdown after a pause, an idle spell or time away.
+/// The coming break is a new one, so its snooze is available again.
+fn restart_sitting(state: &State, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.phase = sitting_from(&state.config, now);
-    (next, Vec::new())
+    next.snooze_used = false;
+    let effects = if state.warned() {
+        vec![Effect::HideWarning]
+    } else {
+        Vec::new()
+    };
+    (next, effects)
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
     match state.phase {
         Phase::Sitting { break_due, .. } if now >= break_due => begin_break(state, now),
-        Phase::Paused { until } if now >= until => resume(state, now),
+        Phase::Paused { until } if now >= until => restart_sitting(state, now),
         Phase::Sitting {
             break_due,
             warned: false,
@@ -311,7 +476,7 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
 /// Open a short break now, hiding the warning if it is up.
 fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
     let mut effects = Vec::new();
-    if let Phase::Sitting { warned: true, .. } = state.phase {
+    if state.warned() {
         effects.push(Effect::HideWarning);
     }
     let kind = BreakKind::Short;
@@ -342,6 +507,10 @@ fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>)
     // A snoozed break keeps its exercise; a taken or skipped one moves on.
     if outcome != Outcome::Snoozed {
         next.next_exercise = (state.next_exercise + 1) % BUILTIN_EXERCISES.len();
+    }
+    if outcome == Outcome::Taken {
+        next.breaks_since_long_break += 1;
+        next.breaks_taken_today += 1;
     }
     (next, vec![Effect::EndBreak { outcome }])
 }
