@@ -1,17 +1,21 @@
-//! Operating system adapters for the engine's `Platform` trait.
-//! macOS is real; Windows and Linux report nothing until their ticket
-//! (no front app either, so breaks are never held there yet).
+//! Operating system adapters for the engine's `Platform` trait: macOS,
+//! Windows and Linux (best effort). The Windows and Linux rules are also
+//! built for tests on every OS.
 
 use sitless_core::Platform;
 
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(windows, test))]
+mod windows;
 
-/// Adapter used on systems without one yet: no idle time, no events.
-#[cfg(not(target_os = "macos"))]
+/// Adapter for any other OS: no idle time, no events, no front app.
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 struct Unsupported;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 impl Platform for Unsupported {
     fn idle(&self) -> Option<std::time::Duration> {
         None
@@ -33,7 +37,15 @@ pub fn start() -> Box<dyn Platform + Send> {
     {
         Box::new(macos::MacPlatform::start())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        Box::new(windows::WindowsPlatform::start())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxPlatform::start())
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         Box::new(Unsupported)
     }
