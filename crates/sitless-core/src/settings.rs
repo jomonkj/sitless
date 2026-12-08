@@ -309,7 +309,12 @@ pub struct Breaks {
     pub long_break_after: u32,
     /// How long each long break lasts.
     pub long_break_time: u32,
+    /// A notice [`WARNING_SECS`] seconds before each break.
+    pub warn_before_break: bool,
 }
+
+/// How long before a break its warning shows, in seconds.
+pub const WARNING_SECS: u64 = 60;
 
 impl Default for Breaks {
     fn default() -> Self {
@@ -320,6 +325,7 @@ impl Default for Breaks {
             long_breaks: true,
             long_break_after: 4,
             long_break_time: 10,
+            warn_before_break: true,
         }
     }
 }
@@ -503,6 +509,9 @@ impl Settings {
             },
             wait_fullscreen: self.meetings.wait_during_fullscreen,
             exercises: self.exercises.rotation(),
+            warning: b
+                .warn_before_break
+                .then_some(Duration::from_secs(WARNING_SECS)),
             ..Config::default()
         }
     }
@@ -870,6 +879,7 @@ struct RawBreaks {
     long_breaks: Option<bool>,
     long_break_after: Option<Spanned<i64>>,
     long_break_time: Option<Spanned<i64>>,
+    warn_before_break: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -932,6 +942,10 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             raw.breaks.long_break_time,
             defaults.breaks.long_break_time,
         )?,
+        warn_before_break: raw
+            .breaks
+            .warn_before_break
+            .unwrap_or(defaults.breaks.warn_before_break),
     };
     let active_hours = parse_active_hours(src, raw.active_hours, defaults.active_hours)?;
     let general = General {
@@ -1136,6 +1150,8 @@ pub fn encode(settings: &Settings) -> String {
          long_break_after = {}\n\
          # How long each long break lasts: {} to {}.\n\
          long_break_time = {}\n\
+         # A notice {} seconds before each break, with Start now and OK: true or false.\n\
+         warn_before_break = {}\n\
          \n\
          [active_hours]\n\
          # Outside these hours and days, Sitless stays quiet. Local time, \"HH:MM\".\n\
@@ -1187,6 +1203,8 @@ pub fn encode(settings: &Settings) -> String {
         LONG_BREAK_TIME.min,
         LONG_BREAK_TIME.max,
         b.long_break_time,
+        WARNING_SECS,
+        b.warn_before_break,
         format_time(a.start_time),
         format_time(a.end_time),
         DAY_NAMES.join(", "),

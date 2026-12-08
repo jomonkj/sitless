@@ -11,16 +11,19 @@ mod exercises;
 pub mod meetings;
 mod platform;
 pub mod settings;
+mod sitting;
 pub mod update;
 
 use std::time::Duration;
 
 pub use active_hours::{ActiveHours, DAY_MINUTES};
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
+pub use data::Progress;
 pub use exercises::{
     BUILTIN_EXERCISES, Exercise, Rotation, SAFETY_LINE, WALKING_BREAK, exercise_for,
 };
 pub use platform::{FakePlatform, FrontApp, Platform, SystemEvent, tick_events};
+pub use sitting::SittingTime;
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +159,12 @@ pub enum Effect {
     EndBreak { outcome: Outcome },
     /// Play a short sound.
     PlaySound(Sound),
+    /// Ask the daily pain check-in ("How is your back today?"). Sent after
+    /// the first taken break of each local day, once.
+    AskPain,
+    /// Save the break history and this progress, so a restart carries on
+    /// with the same exercise and long-break count.
+    Persist(Progress),
 }
 
 /// How a break ended.
@@ -209,7 +218,10 @@ pub struct State {
     breaks_since_long_break: u32,
     /// Local day of the last step that carried wall time.
     today: Option<i64>,
-    breaks_taken_today: u32,
+    /// Local day the pain check-in was last asked or answered.
+    pain_day: Option<i64>,
+    /// No input for at least `Config::idle_limit`: away from the desk.
+    idle: bool,
     /// The front app is on the meeting list.
     meeting_in_front: bool,
     /// The front app fills a screen.
@@ -225,7 +237,8 @@ impl State {
             next_exercise: config.exercises.first_from(0),
             breaks_since_long_break: 0,
             today: None,
-            breaks_taken_today: 0,
+            pain_day: None,
+            idle: false,
             meeting_in_front: false,
             fullscreen_in_front: false,
         }
@@ -263,9 +276,40 @@ impl State {
         self.next_exercise
     }
 
-    /// Breaks taken since local midnight.
-    pub fn breaks_taken_today(&self) -> u32 {
-        self.breaks_taken_today
+    /// Carry on from progress saved before a restart: the next exercise
+    /// (the next one on from there, so a shorter list starts again from
+    /// the top) and the short breaks since the last long one.
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        let rotation = self.config.exercises;
+        self.next_exercise = if progress.next_exercise < rotation.len() {
+            rotation.first_from(progress.next_exercise)
+        } else {
+            rotation.first_from(0)
+        };
+        self.breaks_since_long_break = progress.breaks_since_long_break;
+        self
+    }
+
+    /// The pain check-in was already answered on `wall`'s local day (before
+    /// a restart), so it is not asked again that day.
+    pub fn with_pain_answered(mut self, wall: Wall) -> Self {
+        self.pain_day = Some(wall.local_day());
+        self
+    }
+
+    /// What a restart must keep.
+    pub fn progress(&self) -> Progress {
+        Progress {
+            next_exercise: self.next_exercise,
+            breaks_since_long_break: self.breaks_since_long_break,
+        }
+    }
+
+    /// The schedule is running and the user is at the desk: started, not
+    /// on a break, paused, quiet, asleep, locked or idle. Only this time
+    /// counts as sitting in History.
+    pub fn is_sitting(&self) -> bool {
+        matches!(self.phase, Phase::Sitting { .. }) && !self.idle
     }
 
     /// Short breaks taken since the last long break. Idle resets do not count.
@@ -391,15 +435,13 @@ impl State {
         }
     }
 
-    /// Starts a new local day when the date differs from the last one seen,
-    /// in either direction (midnight, a time-zone change, a clock change).
+    /// Follows the local day of the step, in either direction (midnight, a
+    /// time-zone change, a clock change). A new day asks the pain check-in
+    /// again after its first taken break.
     fn on_day(&self, wall: Option<Wall>) -> State {
         let mut next = *self;
-        if let Some(day) = wall.map(Wall::local_day)
-            && self.today != Some(day)
-        {
+        if let Some(day) = wall.map(Wall::local_day) {
             next.today = Some(day);
-            next.breaks_taken_today = 0;
         }
         next
     }
@@ -407,6 +449,15 @@ impl State {
     /// The warning is showing.
     fn warned(&self) -> bool {
         matches!(self.phase, Phase::Sitting { warned: true, .. })
+    }
+}
+
+/// `HideWarning` if the warning is up, else nothing.
+fn hide_warning(warned: bool) -> Vec<Effect> {
+    if warned {
+        vec![Effect::HideWarning]
+    } else {
+        Vec::new()
     }
 }
 
@@ -459,11 +510,7 @@ fn follow_active_hours(state: &State, wall: Option<Wall>, now: Mono) -> (State, 
             let mut next = *state;
             next.phase = Phase::Quiet;
             next.snooze_used = false;
-            let effects = if warned {
-                vec![Effect::HideWarning]
-            } else {
-                Vec::new()
-            };
+            let effects = hide_warning(warned);
             (next, effects)
         }
         Phase::Quiet if active => restart_sitting(state, now),
@@ -565,11 +612,7 @@ fn user(state: &State, action: UserAction, now: Mono) -> (State, Vec<Effect>) {
                 };
                 // Pausing gives up the coming break, so its snooze resets too.
                 next.snooze_used = false;
-                let effects = if warned {
-                    vec![Effect::HideWarning]
-                } else {
-                    Vec::new()
-                };
+                let effects = hide_warning(warned);
                 (next, effects)
             }
             // The pause screen has its own Snooze and Skip; a pause there
@@ -609,11 +652,7 @@ fn go_away(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
             (next, effects, (false, false))
         }
         Phase::Sitting { warned, .. } => {
-            let effects = if warned {
-                vec![Effect::HideWarning]
-            } else {
-                Vec::new()
-            };
+            let effects = hide_warning(warned);
             (*state, effects, (false, false))
         }
     };
@@ -652,10 +691,13 @@ fn come_back(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
 /// Idle at or over the limit is a completed break: the sitting countdown
 /// restarts from full. It is not a taken break, so it is not counted.
 fn idle_for(state: &State, idle: Duration, now: Mono) -> (State, Vec<Effect>) {
-    match state.phase {
-        Phase::Sitting { .. } if idle >= state.config.idle_limit => restart_sitting(state, now),
+    let away = idle >= state.config.idle_limit;
+    let (mut next, effects) = match state.phase {
+        Phase::Sitting { .. } if away => restart_sitting(state, now),
         _ => (*state, Vec::new()),
-    }
+    };
+    next.idle = away;
+    (next, effects)
 }
 
 /// A fresh sitting countdown after a pause, an idle spell or time away.
@@ -664,11 +706,7 @@ fn restart_sitting(state: &State, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.phase = sitting_from(&state.config, now);
     next.snooze_used = false;
-    let effects = if state.warned() {
-        vec![Effect::HideWarning]
-    } else {
-        Vec::new()
-    };
+    let effects = hide_warning(state.warned());
     (next, effects)
 }
 
@@ -733,10 +771,7 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
 
 /// Open a short break now, hiding the warning if it is up.
 fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
-    let mut effects = Vec::new();
-    if state.warned() {
-        effects.push(Effect::HideWarning);
-    }
+    let mut effects = hide_warning(state.warned());
     let kind = state.next_break_kind();
     let duration = match (kind, state.config.long_break) {
         (BreakKind::Long, Some(long)) => long.duration,
@@ -772,14 +807,23 @@ fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>)
     if outcome != Outcome::Snoozed && kind != Some(BreakKind::Long) {
         next.next_exercise = state.config.exercises.next_after(state.next_exercise);
     }
+    let mut effects = vec![Effect::EndBreak { outcome }];
     if outcome == Outcome::Taken {
         next.breaks_since_long_break = match kind {
             Some(BreakKind::Long) => 0,
             _ => state.breaks_since_long_break.saturating_add(1),
         };
-        next.breaks_taken_today += 1;
+        // The first taken break of the day asks how the back is.
+        if state.today.is_some() && state.pain_day != state.today {
+            next.pain_day = state.today;
+            effects.push(Effect::AskPain);
+        }
     }
-    (next, vec![Effect::EndBreak { outcome }])
+    // A snoozed break comes back, so there is nothing new to keep yet.
+    if outcome != Outcome::Snoozed {
+        effects.push(Effect::Persist(next.progress()));
+    }
+    (next, effects)
 }
 
 fn sitting_from(config: &Config, now: Mono) -> Phase {

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use sitless_core::{Clock, Config, Effect, Event, FakeClock, Outcome, State, step};
+use sitless_core::{Clock, Config, Effect, Event, FakeClock, Outcome, Progress, State, step};
 
 const MIN: u64 = 60;
 
@@ -141,9 +141,15 @@ fn sleep_during_a_break_ends_it_as_taken() {
     let (state, effects) = step(&state, &Event::Sleep, clock.now());
     assert_eq!(
         effects,
-        vec![Effect::EndBreak {
-            outcome: Outcome::Taken
-        }]
+        vec![
+            Effect::EndBreak {
+                outcome: Outcome::Taken
+            },
+            Effect::Persist(Progress {
+                next_exercise: 1,
+                breaks_since_long_break: 1,
+            }),
+        ]
     );
     assert!(state.is_stopped());
     assert_eq!(state.break_seconds_left(clock.now()), None);

@@ -13,6 +13,8 @@ export interface Settings {
     /** Short breaks before a long one. */
     long_break_after: number;
     long_break_time: number;
+    /** A notice 60 s before each break. */
+    warn_before_break: boolean;
   };
   /** Times are minutes after local midnight; "HH:MM" in config.toml. */
   active_hours: {
@@ -76,7 +78,7 @@ export interface Limits {
   step: number;
 }
 
-/** Same limits as sitless-core's settings module. */
+/** Same limits as sitless-core's settings module (src-tauri/tests/ui_limits.rs fails on drift). */
 export const SITTING_TIME: Limits = { min: 15, max: 90, step: 5 };
 export const BREAK_TIME: Limits = { min: 1, max: 10, step: 1 };
 export const IDLE_TIME: Limits = { min: 1, max: 10, step: 1 };
@@ -106,7 +108,7 @@ export function endTimeLimits(start: number): Limits {
   return { min: start + HOUR, max: DAY, step: HOUR };
 }
 
-/** Same limits as sitless-core's settings module. */
+/** Same limits as sitless-core's settings module (src-tauri/tests/ui_limits.rs fails on drift). */
 export const MAX_APPS = 50;
 export const MAX_APP_NAME = 80;
 

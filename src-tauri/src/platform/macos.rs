@@ -12,8 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use block2::RcBlock;
+use objc2::runtime::NSObjectProtocol;
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSApplication, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{
@@ -254,6 +256,65 @@ fn hid_idle_time() -> Option<Duration> {
         let nanos = value?.downcast::<CFNumber>().ok()?.as_i64()?;
         u64::try_from(nanos).ok().map(Duration::from_nanos)
     }
+}
+
+/// Bring `window` in front of other apps' windows and make Sitless the
+/// active app, so the window gets the keyboard. A tray app (Accessory
+/// policy) is not activated just by focusing its window.
+pub fn bring_to_front(window: &tauri::WebviewWindow) {
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    let ptr = ptr as usize;
+    let keep = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        // `activate` (macOS 14 and later) is the one current macOS honours.
+        if app.respondsToSelector(objc2::sel!(activate)) {
+            app.activate();
+        } else {
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+        // SAFETY: `ptr` is the NSWindow of `keep`, which is still open; we
+        // are on the main thread.
+        let ns: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        ns.makeKeyAndOrderFront(None);
+        ns.orderFrontRegardless();
+        drop(keep);
+    });
+}
+
+/// Raise a pause window above the menu bar and the Dock (screen saver
+/// level), show it on every Space and over full-screen apps, and stretch it
+/// over its whole screen, menu bar included. The window closes when the
+/// break ends, so nothing needs restoring.
+pub fn cover_menu_bar_and_dock(window: &tauri::WebviewWindow) {
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    let ptr = ptr as usize;
+    // Keeps the window alive until the closure has run.
+    let keep = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        // SAFETY: `ptr` is the NSWindow of `keep`, which is still open; we
+        // are on the main thread.
+        let ns: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        ns.setLevel(NSScreenSaverWindowLevel);
+        ns.setCollectionBehavior(
+            ns.collectionBehavior()
+                | NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        if let Some(screen) = ns.screen() {
+            ns.setFrame_display(screen.frame(), true);
+        }
+        drop(keep);
+    });
 }
 
 #[cfg(test)]

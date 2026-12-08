@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use sitless_core::{
-    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, UserAction, step,
+    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Progress, Sound, State,
+    UserAction, step,
 };
 
 const MIN: u64 = 60;
@@ -101,6 +102,10 @@ fn sound_plays_at_break_start_and_end() {
             Effect::EndBreak {
                 outcome: Outcome::Taken
             },
+            Effect::Persist(Progress {
+                next_exercise: 1,
+                breaks_since_long_break: 1,
+            }),
             Effect::PlaySound(Sound::BreakEnd),
         ]
     );
@@ -234,9 +239,15 @@ fn second_skip_press_in_the_same_break_skips_it() {
     let (state, effects) = step(&state, &user(UserAction::Skip), clock.now());
     assert_eq!(
         effects,
-        vec![Effect::EndBreak {
-            outcome: Outcome::Skipped
-        }]
+        vec![
+            Effect::EndBreak {
+                outcome: Outcome::Skipped
+            },
+            Effect::Persist(Progress {
+                next_exercise: 1,
+                breaks_since_long_break: 0,
+            }),
+        ]
     );
     assert_eq!(state.minutes_to_break(clock.now()), Some(30));
     assert!(!state.skip_armed());
@@ -435,11 +446,17 @@ fn leaving_during_a_break_counts_it_as_taken_and_moves_the_exercise_on() {
     let (state, effects) = step(&state, &Event::Lock, clock.now());
     assert_eq!(
         effects,
-        vec![Effect::EndBreak {
-            outcome: Outcome::Taken
-        }]
+        vec![
+            Effect::EndBreak {
+                outcome: Outcome::Taken
+            },
+            Effect::Persist(Progress {
+                next_exercise: 1,
+                breaks_since_long_break: 1,
+            }),
+        ]
     );
-    assert_eq!(state.breaks_taken_today(), 1);
+    assert_eq!(state.breaks_since_long_break(), 1);
     assert_eq!(state.next_exercise(), 1);
 }
 
@@ -449,6 +466,5 @@ fn a_skipped_break_is_not_counted_as_taken() {
     let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
     let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
     let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
-    assert_eq!(state.breaks_taken_today(), 0);
     assert_eq!(state.breaks_since_long_break(), 0);
 }

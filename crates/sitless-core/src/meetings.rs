@@ -7,20 +7,17 @@
 //! bundle id.
 //!
 //! Only the front app is known, never window titles or the camera or
-//! microphone, so two defaults are approximate: **Google Meet** matches
+//! microphone, so one default is approximate: **Google Meet** matches
 //! Meet installed as an app from Chrome or Edge (Meet in a browser tab
-//! looks like the browser), and **Slack huddle** matches Slack itself.
+//! looks like the browser). Slack is not a default, because only Slack
+//! itself can be seen, not a huddle in it; a user who adds **Slack huddle**
+//! (or **Slack**) holds breaks whenever Slack is in front.
 
 /// The list a new install starts with.
-pub const DEFAULT_APPS: [&str; 5] = [
-    "Zoom",
-    "Microsoft Teams",
-    "Google Meet",
-    "FaceTime",
-    "Slack huddle",
-];
+pub const DEFAULT_APPS: [&str; 4] = ["Zoom", "Microsoft Teams", "Google Meet", "FaceTime"];
 
-/// A default entry: the app names and bundle ids it stands for.
+/// A known entry (the defaults, and Slack huddle): the app names and
+/// bundle ids it stands for.
 struct Known {
     entry: &'static str,
     names: &'static [&'static str],

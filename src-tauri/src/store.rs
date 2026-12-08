@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sitless_core::Outcome;
-use sitless_core::data::{self, Day, DayStats, DecodeError, History, PainAnswer};
+use sitless_core::data::{self, Day, DayStats, DecodeError, History, PainAnswer, Progress};
 
 /// Name of the data file inside the app data folder.
 pub const FILE_NAME: &str = "data.json";
@@ -53,10 +53,12 @@ fn parent(path: &Path) -> &Path {
     }
 }
 
-fn file_name(path: &Path) -> String {
+/// The last part of `path`, such as `data.json`, for messages and
+/// names of files kept next to it.
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| FILE_NAME.to_string())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// Temp files are `.<name>.<random>.tmp`, so a crash leftover is easy to
@@ -157,7 +159,23 @@ impl Store {
     /// Count a finished break and save. The count is kept in memory even
     /// when the save fails.
     pub fn record(&mut self, day: Day, outcome: Outcome) -> io::Result<()> {
+        self.count(day, outcome);
+        self.save()
+    }
+
+    /// Count a finished break in memory; the engine's `Persist` saves it.
+    pub fn count(&mut self, day: Day, outcome: Outcome) {
         self.history.record(day, outcome);
+    }
+
+    /// Where the break rotation stood at the last save.
+    pub fn progress(&self) -> Progress {
+        self.history.progress()
+    }
+
+    /// Keep `progress` and save everything held in memory.
+    pub fn persist(&mut self, progress: Progress) -> io::Result<()> {
+        self.history.set_progress(progress);
         self.save()
     }
 

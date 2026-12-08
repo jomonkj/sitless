@@ -86,7 +86,17 @@ Without systemd-logind, Sitless cannot see sleep or lock, but treats a long time
 
 Sitless checks GitHub Releases for a new version when it starts and once a day. When one is found, it asks you first; nothing is installed until you click **Install and restart**. Updates are signed, and Sitless refuses an update whose signature does not match.
 
-To turn automatic checks off, untick **Check for updates automatically** in the tray menu. With checks off, Sitless makes no network connections. You can still pick **Check for updates…** at any time. The choice is saved as `check_for_updates` under `[general]` in `config.toml`, and the same switch is in Settings > General.
+To turn checks off, switch off **Check for updates** in Settings > General, or set `check_for_updates = false` under `[general]` in `config.toml`. With checks off, Sitless makes no network connections.
+
+## Development
+
+`bun install`, then `bun tauri dev`. **Debug builds only** (they are ignored in release builds) read these environment variables, for trying Sitless without waiting or touching your real data:
+
+| Variable | Effect |
+|---|---|
+| `SITLESS_SITTING_SECS`, `SITLESS_BREAK_SECS`, `SITLESS_IDLE_SECS` | Sitting time, break length and idle limit in seconds instead of the settings' minutes |
+| `SITLESS_DATA_DIR` | Folder for `data.json` and `config.toml` instead of the app data folder |
+| `SITLESS_NO_AUTOSTART` | Leave start at login as it is |
 
 ## Making a release (maintainers)
 

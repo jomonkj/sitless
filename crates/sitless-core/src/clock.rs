@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::ops::Add;
 use std::time::Duration;
 
+use crate::data::Day;
+
 /// A point on a monotonic timeline, measured from an arbitrary origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Mono(Duration);
@@ -68,6 +70,26 @@ impl Wall {
     /// Days since 1970-01-01 in local time.
     pub fn local_day(self) -> i64 {
         self.local_secs().div_euclid(86_400)
+    }
+
+    /// The local calendar date, kept within years 0 to 9999.
+    pub fn local_date(self) -> Day {
+        // Howard Hinnant's civil_from_days.
+        let z = self.local_day() + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        match year {
+            y if y < 0 => Day::new(0, 1, 1),
+            y if y > 9999 => Day::new(9999, 12, 31),
+            y => Day::new(y as u16, month as u8, day as u8),
+        }
+        .expect("a valid date")
     }
 
     /// Minutes since local midnight, 0 to 1439.

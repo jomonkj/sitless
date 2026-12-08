@@ -1,7 +1,7 @@
 //! The data file model: today's counts, JSON encoding, schema migrations.
 
 use sitless_core::Outcome;
-use sitless_core::data::{self, Day, DayStats, DecodeError, History, SCHEMA_VERSION};
+use sitless_core::data::{self, Day, DayStats, DecodeError, History, Progress, SCHEMA_VERSION};
 
 fn day(s: &str) -> Day {
     s.parse().expect("valid day")
@@ -67,11 +67,53 @@ fn encoded_file_is_readable_json_with_a_schema_version() {
     assert_eq!(
         json,
         serde_json::json!({
-            "schema_version": 2,
-            "days": { "2026-12-08": { "breaks_taken": 1, "breaks_skipped": 0, "sitting_secs": 0 } }
+            "schema_version": 3,
+            "days": { "2026-12-08": { "breaks_taken": 1, "breaks_skipped": 0, "sitting_secs": 0 } },
+            "progress": { "next_exercise": 0, "breaks_since_long_break": 0 }
         })
     );
-    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(SCHEMA_VERSION, 3);
+}
+
+#[test]
+fn the_exercise_and_long_break_progress_survive_a_restart() {
+    let mut h = History::default();
+    let progress = Progress {
+        next_exercise: 3,
+        breaks_since_long_break: 2,
+    };
+    h.set_progress(progress);
+    let again = data::decode(&data::encode(&h)).unwrap();
+    assert_eq!(again.progress(), progress);
+}
+
+#[test]
+fn a_version_2_file_is_migrated_to_version_3_with_progress_from_the_start() {
+    let src = br#"{ "schema_version": 2, "days": { "2026-12-08": { "breaks_taken": 5 } }, "first_run_done": true }"#;
+    let h = data::decode(src).unwrap();
+    assert_eq!(h.progress(), Progress::default());
+    assert_eq!(h.day(day("2026-12-08")).breaks_taken, 5);
+    assert!(h.first_run_done());
+    let json: serde_json::Value = serde_json::from_slice(&data::encode(&h)).unwrap();
+    assert_eq!(json["schema_version"], 3);
+    assert_eq!(
+        json["progress"],
+        serde_json::json!({ "next_exercise": 0, "breaks_since_long_break": 0 })
+    );
+    // The migration step itself writes the progress a version 2 file lacks.
+    let v3 = data::migrate(
+        serde_json::json!({ "schema_version": 2, "days": {} }),
+        data::MIGRATIONS,
+    )
+    .unwrap();
+    assert_eq!(
+        v3,
+        serde_json::json!({
+            "schema_version": 3,
+            "days": {},
+            "progress": { "next_exercise": 0, "breaks_since_long_break": 0 }
+        })
+    );
 }
 
 #[test]
@@ -88,7 +130,7 @@ fn a_file_without_schema_version_is_migrated_from_version_0() {
         }
     );
     let json: serde_json::Value = serde_json::from_slice(&data::encode(&h)).unwrap();
-    assert_eq!(json["schema_version"], 2);
+    assert_eq!(json["schema_version"], 3);
 }
 
 #[test]

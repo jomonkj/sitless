@@ -182,6 +182,12 @@ function BreaksSection({ s, update }: { s: Settings; update: (s: Settings) => vo
         onChange={set("idle_time")}
       />
       <Switch
+        label="Warn before a break"
+        help="A notice 1 minute before each break, with Start now and OK."
+        on={s.breaks.warn_before_break}
+        onChange={set("warn_before_break")}
+      />
+      <Switch
         label="Long breaks"
         help="A longer walking break after some short breaks."
         on={s.breaks.long_breaks}

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sitless_core::settings::{PRESETS, Preset};
 use sitless_core::{Event, UserAction};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 use crate::config_file::ConfigFile;
 use crate::store::Store;
@@ -37,26 +37,19 @@ pub struct FirstRunChoice {
 /// Open the first-run window, or bring it to the front. It has no close
 /// button: the only way on is **I understand, start** (or Quit in the tray).
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-        window.show()?;
-        return window.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
+    crate::open_or_focus(
         app,
         WINDOW_LABEL,
-        WebviewUrl::App("index.html#/first-run".into()),
+        "first-run",
+        "Welcome to Sitless",
+        (920.0, 640.0),
+        |b| {
+            b.min_inner_size(640.0, 480.0)
+                .closable(false)
+                .minimizable(false)
+        },
     )
-    .title("Welcome to Sitless")
-    // Cmd/Ctrl + and - zoom the page, for large text.
-    .zoom_hotkeys_enabled(true)
-    .inner_size(920.0, 640.0)
-    .min_inner_size(640.0, 480.0)
-    .closable(false)
-    .minimizable(false)
-    .center()
-    .focused(true)
-    .build()?;
-    window.set_focus()
+    .map(drop)
 }
 
 #[tauri::command]
@@ -113,7 +106,8 @@ pub fn finish_first_run(app: AppHandle, choice: FirstRunChoice) -> Result<u64, S
 #[cfg(desktop)]
 pub fn set_start_at_login(app: &AppHandle, on: bool) {
     use tauri_plugin_autostart::ManagerExt;
-    if std::env::var_os("SITLESS_NO_AUTOSTART").is_some() {
+    // Debug builds only: lets a test run leave the login items alone.
+    if crate::dev_env("SITLESS_NO_AUTOSTART").is_some() {
         eprintln!("sitless: SITLESS_NO_AUTOSTART set; start at login left as it is");
         return;
     }

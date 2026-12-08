@@ -10,14 +10,28 @@ fn defaults() -> Vec<String> {
 fn the_default_list_is_the_one_in_the_spec() {
     assert_eq!(
         DEFAULT_APPS,
-        [
-            "Zoom",
-            "Microsoft Teams",
-            "Google Meet",
-            "FaceTime",
-            "Slack huddle"
-        ]
+        ["Zoom", "Microsoft Teams", "Google Meet", "FaceTime",]
     );
+}
+
+#[test]
+fn slack_is_not_a_default_but_can_be_added() {
+    let apps = defaults();
+    assert!(!is_meeting_app(
+        &apps,
+        "Slack",
+        Some("com.tinyspeck.slackmacgap")
+    ));
+    assert!(!is_meeting_app(&apps, "slack", None));
+    let mut apps = apps;
+    apps.push("Slack huddle".to_string());
+    assert!(is_meeting_app(
+        &apps,
+        "Slack",
+        Some("com.tinyspeck.slackmacgap")
+    ));
+    assert!(is_meeting_app(&apps, "slack", None));
+    assert!(is_meeting_app(&["Slack".to_string()], "Slack", None));
 }
 
 #[test]
@@ -28,7 +42,6 @@ fn default_apps_match_their_real_mac_names_and_bundle_ids() {
         ("Microsoft Teams", Some("com.microsoft.teams2")),
         ("Microsoft Teams classic", Some("com.microsoft.teams")),
         ("FaceTime", Some("com.apple.FaceTime")),
-        ("Slack", Some("com.tinyspeck.slackmacgap")),
         // Google Meet installed as an app from Chrome.
         (
             "Google Meet",
@@ -75,7 +88,7 @@ fn an_added_app_matches_by_name_ignoring_case_or_by_bundle_id() {
 fn default_apps_match_their_windows_program_names() {
     // The Windows adapter reports the program file name without `.exe`.
     let apps = defaults();
-    for name in ["Zoom", "ms-teams", "Teams", "slack"] {
+    for name in ["Zoom", "ms-teams", "Teams"] {
         assert!(is_meeting_app(&apps, name, None), "{name}");
     }
     for name in ["chrome", "msedge", "explorer", "Code"] {
@@ -91,7 +104,6 @@ fn default_apps_match_their_linux_window_classes() {
     for (class, instance) in [
         ("zoom", "zoom"),
         ("teams-for-linux", "teams-for-linux"),
-        ("Slack", "slack"),
         // Google Meet installed as an app from Chrome.
         ("Google-chrome", "crx_kjgfgldnnfoeklkmfkjfagphfepbbdan"),
     ] {

@@ -17,7 +17,7 @@ use serde_json::Value;
 use crate::Outcome;
 
 /// Version written into every new data file.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Upgrades a file one version: entry `i` turns version `i` into `i + 1`.
 /// It does not need to set `schema_version`; [`migrate`] does that.
@@ -29,7 +29,29 @@ pub type Migration = fn(Value) -> Value;
 /// default when missing, so its step is a no-op; the bump stops an older
 /// Sitless from rewriting the file without them. The optional top-level
 /// `first_run_done` came in before any release, so it shares version 2.
-const MIGRATIONS: &[Migration] = &[|v| v, |v| v];
+/// Version 3 adds `progress` (next exercise and short breaks since the
+/// last long one); its step writes the starting progress.
+pub const MIGRATIONS: &[Migration] = &[|v| v, |v| v, add_progress];
+
+fn add_progress(mut value: Value) -> Value {
+    if let Value::Object(map) = &mut value {
+        map.entry("progress").or_insert_with(|| {
+            serde_json::to_value(Progress::default()).expect("progress serialises")
+        });
+    }
+    value
+}
+
+/// Where the break rotation stands, kept across restarts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    /// Index into the exercise list of the exercise for the next break.
+    pub next_exercise: usize,
+    /// Short breaks taken since the last long break. Not reset at
+    /// midnight: the spec counts every 4 short breaks, not per day.
+    pub breaks_since_long_break: u32,
+}
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
 /// A calendar day in the user's local time zone, written `YYYY-MM-DD`.
@@ -163,9 +185,19 @@ pub struct History {
     days: BTreeMap<Day, DayStats>,
     /// The first-run screen's **I understand, start** was pressed.
     first_run_done: bool,
+    progress: Progress,
 }
 
 impl History {
+    /// Where the break rotation stood at the last save.
+    pub fn progress(&self) -> Progress {
+        self.progress
+    }
+
+    pub fn set_progress(&mut self, progress: Progress) {
+        self.progress = progress;
+    }
+
     /// False until the first-run screen is finished; it shows until then.
     pub fn first_run_done(&self) -> bool {
         self.first_run_done
@@ -244,20 +276,22 @@ impl History {
 /// On-disk layout of the current schema version.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
-struct FileV2 {
+struct FileV3 {
     schema_version: u32,
     days: BTreeMap<Day, DayStats>,
     /// Optional: missing means the first-run screen has not been finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     first_run_done: bool,
+    progress: Progress,
 }
 
-impl Default for FileV2 {
+impl Default for FileV3 {
     fn default() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
             days: BTreeMap::new(),
             first_run_done: false,
+            progress: Progress::default(),
         }
     }
 }
@@ -321,19 +355,21 @@ pub fn migrate(mut value: Value, migrations: &[Migration]) -> Result<Value, Deco
 pub fn decode(bytes: &[u8]) -> Result<History, DecodeError> {
     let value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
     let value = migrate(value, MIGRATIONS)?;
-    let file: FileV2 = serde_json::from_value(value).map_err(invalid)?;
+    let file: FileV3 = serde_json::from_value(value).map_err(invalid)?;
     Ok(History {
         days: file.days,
         first_run_done: file.first_run_done,
+        progress: file.progress,
     })
 }
 
 /// Write a data file at the current schema version.
 pub fn encode(history: &History) -> Vec<u8> {
-    let file = FileV2 {
+    let file = FileV3 {
         schema_version: SCHEMA_VERSION,
         days: history.days.clone(),
         first_run_done: history.first_run_done,
+        progress: history.progress,
     };
     let mut bytes = serde_json::to_vec_pretty(&file).expect("data always serialises");
     bytes.push(b'\n');

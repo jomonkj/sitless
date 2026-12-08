@@ -13,7 +13,7 @@ use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use serde::Serialize;
 use sitless_core::settings::{self as model, ConfigError, Reload, Settings};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::config_file::ConfigFile;
@@ -60,7 +60,7 @@ pub fn open_file(path: PathBuf) -> ConfigFile {
     let file = ConfigFile::open(path);
     match file.error() {
         Some(e) => eprintln!(
-            "sitless: {} not used, defaults instead: {e}",
+            "sitless: {} not used, last good settings instead: {e}",
             file.path().display()
         ),
         None => eprintln!("sitless: settings in {}", file.path().display()),
@@ -116,25 +116,15 @@ fn reload(app: &AppHandle) {
 
 /// Open the Settings window, or bring it to the front.
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-        window.unminimize()?;
-        window.show()?;
-        return window.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
+    crate::open_or_focus(
         app,
         WINDOW_LABEL,
-        WebviewUrl::App("index.html#/settings".into()),
+        "settings",
+        "Sitless Settings",
+        (880.0, 640.0),
+        |b| b.min_inner_size(640.0, 480.0),
     )
-    .title("Sitless Settings")
-    // Cmd/Ctrl + and - zoom the page, for large text.
-    .zoom_hotkeys_enabled(true)
-    .inner_size(880.0, 640.0)
-    .min_inner_size(640.0, 480.0)
-    .center()
-    .focused(true)
-    .build()?;
-    window.set_focus()
+    .map(drop)
 }
 
 #[tauri::command]
@@ -154,32 +144,6 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<SettingsView,
     };
     apply(&app, changed);
     Ok(current_view(&app))
-}
-
-/// The tray's "Check for updates automatically" item: save the new value.
-pub fn set_check_for_updates(app: &AppHandle, on: bool) {
-    let result = {
-        let file = app.state::<Mutex<ConfigFile>>();
-        let mut file = file.lock().expect("config lock");
-        let mut settings = file.settings().clone();
-        settings.general.check_for_updates = on;
-        file.save(settings).map(|()| file.settings().clone())
-    };
-    match result {
-        Ok(settings) => apply(app, Some(settings)),
-        Err(e) => {
-            eprintln!("sitless: could not save check_for_updates: {e}");
-            // Still follow the user's choice for this run.
-            let mut settings = app
-                .state::<Mutex<ConfigFile>>()
-                .lock()
-                .expect("config lock")
-                .settings()
-                .clone();
-            settings.general.check_for_updates = on;
-            crate::use_settings(app, &settings);
-        }
-    }
 }
 
 /// Ask where to save, then write the settings there. `None` if cancelled.

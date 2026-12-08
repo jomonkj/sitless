@@ -80,6 +80,21 @@ fn covers(window: Rect, monitor: Rect) -> bool {
         && window.bottom >= monitor.bottom
 }
 
+/// Window classes of the desktop and the taskbar. The desktop (`Progman`,
+/// or a `WorkerW` behind the icons) covers its monitor and is in front
+/// whenever the user clicks it, so it must never count as a full-screen app.
+const DESKTOP_CLASSES: [&str; 4] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+];
+
+/// Is `class` (from `GetClassNameW`) the desktop or the taskbar?
+fn is_desktop_class(class: &str) -> bool {
+    DESKTOP_CLASSES.contains(&class)
+}
+
 /// Does `SHQueryUserNotificationState` say a full-screen app or a
 /// presentation is running?
 fn shell_says_full_screen(state: i32) -> bool {
@@ -116,13 +131,15 @@ mod imp {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetDesktopWindow, GetForegroundWindow,
-        GetMessageW, GetShellWindow, GetWindowRect, GetWindowThreadProcessId, KillTimer, MSG,
-        RegisterClassW, SetTimer, TranslateMessage, WM_POWERBROADCAST, WM_TIMER,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetDesktopWindow,
+        GetForegroundWindow, GetMessageW, GetShellWindow, GetWindowRect, GetWindowThreadProcessId,
+        KillTimer, MSG, RegisterClassW, SetTimer, TranslateMessage, WM_POWERBROADCAST, WM_TIMER,
         WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
     };
 
-    use super::{Rect, covers, idle_since, power_event, program_name, session_event};
+    use super::{
+        Rect, covers, idle_since, is_desktop_class, power_event, program_name, session_event,
+    };
 
     // The values the pure rules match on are the SDK's.
     const _: () = {
@@ -230,6 +247,9 @@ mod imp {
         if hwnd == unsafe { GetShellWindow() } || hwnd == unsafe { GetDesktopWindow() } {
             return false;
         }
+        if window_class(hwnd).is_some_and(|c| is_desktop_class(&c)) {
+            return false;
+        }
         // SAFETY: zeroed RECT and MONITORINFO are valid; cbSize is set.
         let mut window: RECT = unsafe { std::mem::zeroed() };
         if unsafe { GetWindowRect(hwnd, &mut window) } == 0 {
@@ -242,6 +262,14 @@ mod imp {
             return false;
         }
         covers(rect(window), rect(info.rcMonitor))
+    }
+
+    /// The window's class name, such as `Progman`.
+    fn window_class(hwnd: HWND) -> Option<String> {
+        let mut buf = [0u16; 256];
+        // SAFETY: `buf` holds `buf.len()` u16s.
+        let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
 
     fn rect(r: RECT) -> Rect {
@@ -442,6 +470,28 @@ mod tests {
             bottom: 0,
         };
         assert!(!covers(empty, empty));
+    }
+
+    #[test]
+    fn the_desktop_and_taskbar_never_count_as_full_screen() {
+        // Clicking the desktop puts Progman or WorkerW in front; both
+        // cover the monitor.
+        for class in [
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+        ] {
+            assert!(is_desktop_class(class), "{class}");
+        }
+        for class in [
+            "Chrome_WidgetWin_1",
+            "MozillaWindowClass",
+            "ApplicationFrameWindow",
+            "",
+        ] {
+            assert!(!is_desktop_class(class), "{class}");
+        }
     }
 
     #[test]

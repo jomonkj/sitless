@@ -189,7 +189,12 @@ proptest! {
             wall_b = apply(wall_b, gap, mv);
             let (a, ea) = step(&steady, &event, Now::new(mono_ms(t), wall_a));
             let (b, eb) = step(&jumpy, &event, Now::new(mono_ms(t), wall_b));
-            prop_assert_eq!(ea, eb);
+            // The pain check-in follows the local day by design; every
+            // other effect must not move.
+            let not_pain = |e: &Vec<Effect>| -> Vec<Effect> {
+                e.iter().copied().filter(|e| *e != Effect::AskPain).collect()
+            };
+            prop_assert_eq!(not_pain(&ea), not_pain(&eb));
             prop_assert_eq!(a.minutes_to_break(mono_ms(t)), b.minutes_to_break(mono_ms(t)));
             prop_assert_eq!(a.break_seconds_left(mono_ms(t)), b.break_seconds_left(mono_ms(t)));
             (steady, jumpy) = (a, b);
@@ -197,7 +202,8 @@ proptest! {
     }
 
     /// Whenever the local date changes (midnight, a jump, DST, a new time
-    /// zone), today's count starts again; it is never carried over.
+    /// zone), the daily check-in is due again: it is asked once, after the
+    /// first taken break of each local day, and never carried over.
     #[test]
     fn the_daily_reset_is_never_skipped(
         config in arb_config(),
@@ -207,22 +213,21 @@ proptest! {
         let mut t = 0u64;
         let mut wall = start;
         let mut state = State::new(config, mono_ms(0));
-        let mut day = None;
-        let mut taken_today = 0u32;
+        let mut asked_on = None;
         for (event, gap, mv) in steps {
             t += gap;
             wall = apply(wall, gap, mv);
             let local_day = (wall.unix_secs() + i64::from(wall.utc_offset_secs())).div_euclid(86_400);
-            if day != Some(local_day) {
-                day = Some(local_day);
-                taken_today = 0;
-            }
             let (next, effects) = step(&state, &event, Now::new(mono_ms(t), wall));
-            taken_today += effects
+            let taken = effects
                 .iter()
-                .filter(|e| matches!(e, Effect::EndBreak { outcome: Outcome::Taken }))
-                .count() as u32;
-            prop_assert_eq!(next.breaks_taken_today(), taken_today);
+                .any(|e| matches!(e, Effect::EndBreak { outcome: Outcome::Taken }));
+            let asks = effects.iter().filter(|e| **e == Effect::AskPain).count();
+            let due = taken && asked_on != Some(local_day);
+            prop_assert_eq!(asks, usize::from(due));
+            if due {
+                asked_on = Some(local_day);
+            }
             state = next;
         }
     }

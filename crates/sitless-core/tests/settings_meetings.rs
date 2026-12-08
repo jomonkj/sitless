@@ -12,13 +12,7 @@ fn defaults_wait_during_full_screen_and_list_the_spec_apps() {
     assert!(s.meetings.wait_during_fullscreen);
     assert_eq!(
         s.meetings.apps,
-        apps(&[
-            "Zoom",
-            "Microsoft Teams",
-            "Google Meet",
-            "FaceTime",
-            "Slack huddle"
-        ])
+        apps(&["Zoom", "Microsoft Teams", "Google Meet", "FaceTime",])
     );
     assert!(s.schedule().wait_fullscreen);
 }

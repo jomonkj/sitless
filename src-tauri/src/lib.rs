@@ -24,24 +24,23 @@ use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
 use sitless_core::settings::{ExerciseSetting, Settings, SoundAndKeys, Theme};
-use sitless_core::update::{Check, UpdateEvent};
+use sitless_core::update::UpdateEvent;
 use sitless_core::{
-    BreakKind, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock,
-    UserAction, WALKING_BREAK, Wall, step, tick_events,
+    BreakKind, Clock, Config, Effect, Event, Now, Platform, Progress, SAFETY_LINE, SittingTime,
+    State, SystemClock, UserAction, WALKING_BREAK, Wall, step, tick_events,
 };
 use store::Store;
-use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 const PAUSE_PREFIX: &str = "pause-";
 const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
 const HISTORY_MENU_ID: &str = "history";
-const MENU_CHECK_NOW: &str = "check-updates";
-const MENU_AUTO_CHECK: &str = "auto-check-updates";
 const MENU_SETTINGS: &str = "settings";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
@@ -119,11 +118,26 @@ impl Engine {
         }
     }
 
+    /// Carry on from before a restart: the saved exercise and long-break
+    /// progress, and whether today's pain check-in was answered.
+    fn resume(mut self, progress: Progress, pain_answered_today: bool) -> Self {
+        self.state = self.state.with_progress(progress);
+        if pain_answered_today {
+            self.state = self.state.with_pain_answered(wall_now());
+        }
+        self
+    }
+
+    /// One reading of both clocks, shared by everything one step does.
+    fn now(&self) -> Now {
+        Now::new(self.clock.now(), wall_now())
+    }
+
     /// Step the engine and log each break start against its due time
     /// (`scripts/measure/timer.sh` reads these lines).
-    fn handle_and_log(&mut self, event: Event) -> Vec<Effect> {
+    fn handle_and_log(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let scheduled = event != Event::User(UserAction::TakeBreakNow);
-        let effects = self.handle(event);
+        let effects = self.handle(event, now);
         if effects
             .iter()
             .any(|e| matches!(e, Effect::StartBreak { .. }))
@@ -134,18 +148,16 @@ impl Engine {
                 .break_started(scheduled, now.timestamp().as_millisecond());
             eprintln!("sitless: {} {line}", now.strftime("%Y-%m-%d %H:%M:%S"));
         }
-        let now = self.clock.now();
         self.break_log.follow(
             self.state.break_due(),
-            self.state.waiting_for_app(now),
-            now,
+            self.state.waiting_for_app(now.mono),
+            now.mono,
             jiff::Timestamp::now().as_millisecond(),
         );
         effects
     }
 
-    fn handle(&mut self, event: Event) -> Vec<Effect> {
-        let now = Now::new(self.clock.now(), wall_now());
+    fn handle(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let (state, effects) = step(&self.state, &event, now);
         self.state = state;
         for effect in &effects {
@@ -230,13 +242,23 @@ fn wall_now() -> Wall {
     Wall::new(now.timestamp().as_second(), now.offset().seconds())
 }
 
-/// The schedule for `settings`, with `SITLESS_SITTING_SECS` /
-/// `SITLESS_BREAK_SECS` / `SITLESS_IDLE_SECS` overrides for trying the
-/// break loop without waiting 15 minutes or more.
+/// A developer override from the environment. Read only in debug builds,
+/// so a release build always follows `config.toml` and the app data folder.
+pub(crate) fn dev_env(name: &str) -> Option<std::ffi::OsString> {
+    if cfg!(debug_assertions) {
+        std::env::var_os(name)
+    } else {
+        None
+    }
+}
+
+/// The schedule for `settings`. Debug builds also read
+/// `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS` / `SITLESS_IDLE_SECS`, for
+/// trying the break loop without waiting 15 minutes or more.
 fn schedule(settings: &Settings) -> Config {
     let secs = |name: &str| {
-        std::env::var(name)
-            .ok()
+        dev_env(name)
+            .and_then(|v| v.into_string().ok())
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&s| s > 0)
             .map(Duration::from_secs)
@@ -252,22 +274,64 @@ fn schedule(settings: &Settings) -> Config {
 
 /// Today's date in the local time zone.
 pub(crate) fn local_today() -> Day {
-    let d = jiff::ZonedDateTime::now().date();
-    Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
+    wall_now().local_date()
 }
 
-/// Where `data.json` and `config.toml` live: the app data folder, or
-/// `SITLESS_DATA_DIR` (for trying the app without touching real data).
+/// Bring window `label` to the front, or open it at `index.html#/{route}`:
+/// centred, `size` logical pixels, focused, and zoomable with Cmd/Ctrl +
+/// and - for large text. `configure` adds anything else. Returns the new
+/// window, for the caller to finish setting up, or `None` if it was
+/// already open.
+pub(crate) fn open_or_focus(
+    app: &AppHandle,
+    label: &str,
+    route: &str,
+    title: &str,
+    size: (f64, f64),
+    configure: impl FnOnce(
+        WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+    ) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> tauri::Result<Option<WebviewWindow>> {
+    if let Some(window) = app.get_webview_window(label) {
+        window.unminimize()?;
+        window.show()?;
+        bring_to_front(&window)?;
+        return Ok(None);
+    }
+    let builder = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(format!("index.html#/{route}").into()),
+    )
+    .title(title)
+    .zoom_hotkeys_enabled(true)
+    .inner_size(size.0, size.1)
+    .center()
+    .focused(true);
+    let window = configure(builder).build()?;
+    bring_to_front(&window)?;
+    Ok(Some(window))
+}
+
+/// Focus `window` in front of other apps' windows. A tray app (macOS
+/// Accessory policy) is not the active app, so focusing its window alone
+/// can leave it behind the app the user is in.
+fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
+    window.set_focus()?;
+    #[cfg(target_os = "macos")]
+    platform::bring_to_front(window);
+    Ok(())
+}
+
+/// Where `data.json` and `config.toml` live: the app data folder, or in a
+/// debug build `SITLESS_DATA_DIR` (for trying the app without touching
+/// real data).
 fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
-    match std::env::var_os("SITLESS_DATA_DIR") {
+    match dev_env("SITLESS_DATA_DIR") {
         Some(dir) => Ok(dir.into()),
         None => app.path().app_data_dir(),
     }
 }
-
-/// The tray's "Check for updates automatically" item, kept in step with
-/// `general.check_for_updates`.
-struct AutoCheckItem(CheckMenuItem<tauri::Wry>);
 
 /// The theme, sound and shortcuts from `settings`; at start and on every change.
 fn use_look_sound_and_keys(app: &AppHandle, settings: &Settings) {
@@ -301,9 +365,6 @@ fn use_settings(app: &AppHandle, settings: &Settings) {
     let on = settings.general.check_for_updates;
     if updates::is_enabled(app) != on {
         updates::send(app, UpdateEvent::SetEnabled(on));
-    }
-    if let Some(item) = app.try_state::<AutoCheckItem>() {
-        let _ = item.0.set_checked(on);
     }
 }
 
@@ -491,23 +552,36 @@ fn open_pause_windows(app: &AppHandle, layout: Layout) -> tauri::Result<()> {
         window.set_position(PhysicalPosition::new(screen.x, screen.y))?;
         window.set_size(PhysicalSize::new(screen.width, screen.height))?;
         window.set_visible_on_all_workspaces(true)?;
+        #[cfg(target_os = "macos")]
+        platform::cover_menu_bar_and_dock(&window);
         window.show()?;
         if is_main {
             main_window = Some(window);
         }
     }
     match main_window {
-        Some(w) => w.set_focus(),
+        Some(w) => bring_to_front(&w),
         None => Ok(()),
     }
 }
 
-fn record(app: &AppHandle, outcome: sitless_core::Outcome) {
+/// Count a finished break on `day`, in memory; `Effect::Persist` saves it.
+fn record(app: &AppHandle, day: Day, outcome: sitless_core::Outcome) {
     let store = app.state::<Mutex<Store>>();
-    let mut store = store.lock().expect("store lock");
-    if let Err(e) = store.record(local_today(), outcome) {
+    store.lock().expect("store lock").count(day, outcome);
+}
+
+/// `Effect::Persist`: save the history and the engine's progress.
+fn persist(app: &AppHandle, progress: Progress) {
+    let saved = {
+        let store = app.state::<Mutex<Store>>();
+        let mut store = store.lock().expect("store lock");
+        store.persist(progress)
+    };
+    if let Err(e) = saved {
         eprintln!("sitless: could not save break history: {e}");
     }
+    checkin::history_changed(app);
 }
 
 /// Tauri has no monitor-changed event, so during a break each tick
@@ -571,26 +645,27 @@ fn close_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
     }
 }
 
-fn apply(app: &AppHandle, effect: &Effect) {
+/// Carry out one effect. `day` is the local date of the step that made it.
+fn apply(app: &AppHandle, effect: &Effect, day: Day) {
     eprintln!("sitless: {effect:?}");
     let result = match effect {
         Effect::ShowWarning { .. } => open_warning_window(app),
         Effect::HideWarning => close_window(app, WARNING_WINDOW),
         Effect::StartBreak { .. } => current_layout(app).and_then(|l| open_pause_windows(app, l)),
         Effect::EndBreak { outcome } => {
-            // A snoozed break comes back later, so only its real end counts.
-            if *outcome != sitless_core::Outcome::Snoozed {
-                record(app, *outcome);
-                checkin::history_changed(app);
-            }
-            let closed = close_pause_windows(app);
-            if *outcome == sitless_core::Outcome::Taken {
-                checkin::after_taken_break(app);
-            }
-            closed
+            record(app, day, *outcome);
+            close_pause_windows(app)
         }
         Effect::PlaySound(s) => {
             sound::play(*s);
+            Ok(())
+        }
+        Effect::AskPain => {
+            checkin::ask_pain(app);
+            Ok(())
+        }
+        Effect::Persist(progress) => {
+            persist(app, *progress);
             Ok(())
         }
     };
@@ -599,21 +674,27 @@ fn apply(app: &AppHandle, effect: &Effect) {
     }
 }
 
-/// Run one event through the engine; see [`dispatch_all`].
+/// Run one event through the engine now; see [`dispatch_all`].
 fn dispatch(app: &AppHandle, event: Event) {
-    dispatch_all(app, [event]);
+    let now = app
+        .state::<Mutex<Engine>>()
+        .lock()
+        .expect("engine lock")
+        .now();
+    dispatch_all(app, now, [event]);
 }
 
-/// Run events through the engine in order, apply their effects, and send
-/// the new view to the tray and the webviews if it changed.
-fn dispatch_all(app: &AppHandle, events: impl IntoIterator<Item = Event>) {
+/// Run events through the engine in order, all at `now`, apply their
+/// effects, and send the new view to the tray and the webviews if it changed.
+fn dispatch_all(app: &AppHandle, now: Now, events: impl IntoIterator<Item = Event>) {
+    let day = now.wall.map_or_else(local_today, Wall::local_date);
     let (effects, view, tray_changed, view_changed) = {
         let engine = app.state::<Mutex<Engine>>();
         let mut engine = engine.lock().expect("engine lock");
         let mut effects = Vec::new();
         for event in events {
             let was_stopped = engine.state.is_stopped();
-            effects.extend(engine.handle_and_log(event));
+            effects.extend(engine.handle_and_log(event, now));
             if matches!(
                 event,
                 Event::Sleep | Event::Wake | Event::Lock | Event::Unlock
@@ -629,7 +710,7 @@ fn dispatch_all(app: &AppHandle, events: impl IntoIterator<Item = Event>) {
         (effects, view, tray_changed, view_changed)
     };
     for effect in &effects {
-        apply(app, effect);
+        apply(app, effect, day);
     }
     if tray_changed {
         app.state::<Tray>().show(&view);
@@ -668,32 +749,33 @@ fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_today = None;
-        let mut sitting = checkin::SittingTime::new();
-        // Sitting phase since the last tick: not on a break, not asleep or locked.
+        let mut sitting = SittingTime::new();
+        let mut saver = checkin::SittingSaver::default();
+        // The engine was sitting since the last tick (see `State::is_sitting`).
         let mut was_sitting = false;
         loop {
             interval.tick().await;
-            sitting.tick(&app, was_sitting);
-            let apps = app
+            // One reading of the clocks for the engine and the store.
+            let (now, apps) = {
+                let engine = app.state::<Mutex<Engine>>();
+                let engine = engine.lock().expect("engine lock");
+                (engine.now(), engine.meeting_apps.clone())
+            };
+            let day = now.wall.map_or_else(local_today, Wall::local_date);
+            saver.add(&app, day, sitting.tick(now.mono, was_sitting));
+            dispatch_all(&app, now, tick_events(&mut *platform, &apps));
+            was_sitting = app
                 .state::<Mutex<Engine>>()
                 .lock()
                 .expect("engine lock")
-                .meeting_apps
-                .clone();
-            dispatch_all(&app, tick_events(&mut *platform, &apps));
-            was_sitting = {
-                let engine = app.state::<Mutex<Engine>>();
-                let engine = engine.lock().expect("engine lock");
-                engine.state.is_started()
-                    && !engine.state.is_stopped()
-                    && engine.state.current_exercise().is_none()
-            };
+                .state
+                .is_sitting();
             // Refresh after a break is recorded and when the day changes;
             // not for sitting time, which changes every second.
             let today = {
                 let store = app.state::<Mutex<Store>>();
                 let store = store.lock().expect("store lock");
-                store.today(local_today())
+                store.today(day)
             };
             let counts = (today.breaks_taken, today.breaks_skipped);
             if last_today != Some(counts) {
@@ -716,7 +798,7 @@ fn save_on_exit(app: &AppHandle) {
     }
 }
 
-fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
+fn on_menu(app: &AppHandle, event: &MenuEvent) {
     match event.id().as_ref() {
         MENU_SETTINGS => {
             if let Err(e) = settings::open_window(app) {
@@ -729,13 +811,6 @@ fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri:
             if let Err(e) = checkin::open_history(app) {
                 eprintln!("sitless: could not open History: {e}");
             }
-        }
-        MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
-        MENU_AUTO_CHECK => {
-            // The OS has already flipped the check mark; follow it and
-            // save it to config.toml.
-            let on = auto_check.is_checked().unwrap_or(!updates::is_enabled(app));
-            settings::set_check_for_updates(app, on);
         }
         _ => {}
     }
@@ -774,21 +849,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let history = MenuItem::with_id(app, HISTORY_MENU_ID, "History", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
-    let check_now = MenuItem::with_id(
-        app,
-        MENU_CHECK_NOW,
-        "Check for updates…",
-        true,
-        None::<&str>,
-    )?;
-    let auto_check = CheckMenuItem::with_id(
-        app,
-        MENU_AUTO_CHECK,
-        "Check for updates automatically",
-        true,
-        updates::is_enabled(app.handle()),
-        None::<&str>,
-    )?;
     let separator3 = PredefinedMenuItem::separator(app)?;
     let separator2 = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
@@ -804,8 +864,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
             &pause,
             &separator2,
             &settings,
-            &check_now,
-            &auto_check,
             &separator3,
             &quit,
         ],
@@ -814,11 +872,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         .tooltip("Sitless")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event({
-            let auto_check = auto_check.clone();
-            move |app, event| on_menu(app, &event, &auto_check)
-        });
-    app.manage(AutoCheckItem(auto_check));
+        .on_menu_event(|app, event| on_menu(app, &event));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -925,7 +979,10 @@ pub fn run() {
             let started = store.first_run_done();
             let start_at_login = config.settings().general.start_at_login;
             let initial = config.settings().clone();
-            app.manage(Mutex::new(Engine::new(config.settings(), started)));
+            let pain_answered = store.today(local_today()).pain_answered;
+            app.manage(Mutex::new(
+                Engine::new(config.settings(), started).resume(store.progress(), pain_answered),
+            ));
             app.manage(Mutex::new(updates::Updates::new(
                 config.settings().general.check_for_updates,
             )));
@@ -1065,7 +1122,8 @@ mod tests {
         settings.exercises.list[1].name = "Back bend".into();
         let mut engine = Engine::new(&settings, true);
         assert_eq!(engine.view().next_exercise, "Back bend");
-        engine.handle(Event::User(UserAction::TakeBreakNow));
+        let now = engine.now();
+        engine.handle(Event::User(UserAction::TakeBreakNow), now);
         let shown = engine.view().exercise.expect("a break is on");
         assert_eq!(shown.name, "Back bend");
         assert_eq!(shown.steps, settings.exercises.list[1].steps);
@@ -1081,9 +1139,11 @@ mod tests {
             ..Config::default()
         };
         let mut engine = Engine::new(&Settings::default(), true);
-        engine.handle(Event::ConfigChanged(config));
+        let now = engine.now();
+        engine.handle(Event::ConfigChanged(config), now);
         assert_eq!(engine.view().next_exercise, "Walking break");
-        engine.handle(Event::User(UserAction::TakeBreakNow));
+        let now = engine.now();
+        engine.handle(Event::User(UserAction::TakeBreakNow), now);
         let view = engine.view();
         assert_eq!(view.break_kind, Some("long"));
         assert_eq!(
