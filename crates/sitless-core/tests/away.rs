@@ -77,7 +77,12 @@ fn sleep_stops_the_countdown_and_wake_restarts_it_from_full() {
     assert_eq!(state.minutes_to_break(clock.now()), Some(30));
     clock.advance(secs(30 * MIN - 1));
     let (_, effects) = step(&state, &Event::Tick, clock.now());
-    assert!(effects.is_empty(), "break started early: {effects:?}");
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartBreak { .. })),
+        "break started early: {effects:?}"
+    );
 }
 
 #[test]

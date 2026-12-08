@@ -1,7 +1,7 @@
 import HistoryWindow from "./HistoryWindow";
 import PainPrompt from "./PainPrompt";
 import SettingsWindow from "./SettingsWindow";
-import { type ExerciseView, formatCountdown, useViewState } from "./viewState";
+import { type ExerciseView, formatCountdown, sendAction, useViewState } from "./viewState";
 
 const RING_R = 170;
 const RING_LEN = 2 * Math.PI * RING_R;
@@ -61,6 +61,23 @@ function ExercisePanel({ exercise }: { exercise: ExerciseView }) {
   );
 }
 
+function BreakControls({ snoozeUsed, skipArmed }: { snoozeUsed: boolean; skipArmed: boolean }) {
+  return (
+    <div className="controls">
+      <button type="button" disabled={snoozeUsed} onClick={() => sendAction("snooze")}>
+        {snoozeUsed ? "Snooze used" : "Snooze 5 min"}
+      </button>
+      <button
+        type="button"
+        className={skipArmed ? "danger" : undefined}
+        onClick={() => sendAction("skip")}
+      >
+        {skipArmed ? "Press again to skip" : "Skip break"}
+      </button>
+    </div>
+  );
+}
+
 function PauseScreen({ main }: { main: boolean }) {
   const view = useViewState();
   const left = view?.breakSecondsLeft ?? null;
@@ -74,7 +91,10 @@ function PauseScreen({ main }: { main: boolean }) {
           <ExercisePanel exercise={exercise} />
           <CountdownRing left={left} total={total} />
         </div>
-        <footer className="muted">This screen closes on its own when the timer ends.</footer>
+        <footer className="pause-footer">
+          <span className="muted">This screen closes on its own when the timer ends.</span>
+          <BreakControls snoozeUsed={view?.snoozeUsed ?? false} skipArmed={view?.skipArmed ?? false} />
+        </footer>
       </main>
     );
   }
@@ -86,10 +106,37 @@ function PauseScreen({ main }: { main: boolean }) {
   );
 }
 
+/** Small corner notice 60 s before a break. */
+function WarningScreen() {
+  const view = useViewState();
+  const left = view?.secondsToBreak ?? null;
+  return (
+    <main className="warning" role="alertdialog" aria-labelledby="warning-title">
+      <p id="warning-title" className="warning-title">
+        Break in {left === null ? "" : formatCountdown(left)}
+      </p>
+      <p className="warning-next">
+        Next: <strong>{view?.nextExercise ?? ""}</strong>
+      </p>
+      <div className="controls">
+        <button type="button" className="primary" onClick={() => sendAction("takeBreakNow")}>
+          Start now
+        </button>
+        <button type="button" onClick={() => sendAction("dismissWarning")}>
+          OK
+        </button>
+      </div>
+    </main>
+  );
+}
+
 export default function App() {
   const hash = window.location.hash;
   if (hash.startsWith("#/pause")) {
     return <PauseScreen main={isMainScreen(hash)} />;
+  }
+  if (hash.startsWith("#/warning")) {
+    return <WarningScreen />;
   }
   if (hash.startsWith("#/pain")) return <PainPrompt />;
   if (hash.startsWith("#/history")) return <HistoryWindow />;

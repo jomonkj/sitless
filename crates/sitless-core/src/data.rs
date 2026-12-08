@@ -163,12 +163,17 @@ pub struct History {
 }
 
 impl History {
-    /// Count a finished break on `day`.
+    /// Count a finished break on `day`. A snoozed break comes back later,
+    /// so it is not counted.
     pub fn record(&mut self, day: Day, outcome: Outcome) {
+        if outcome == Outcome::Snoozed {
+            return;
+        }
         let stats = self.days.entry(day).or_default();
-        let counter = match outcome {
-            Outcome::Taken => &mut stats.breaks_taken,
-            Outcome::Skipped => &mut stats.breaks_skipped,
+        let counter = if outcome == Outcome::Taken {
+            &mut stats.breaks_taken
+        } else {
+            &mut stats.breaks_skipped
         };
         *counter = counter.saturating_add(1);
     }

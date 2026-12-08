@@ -122,6 +122,7 @@ fn settings_set_the_engine_schedule() {
             sitting: Duration::from_secs(45 * 60),
             short_break: Duration::from_secs(5 * 60),
             idle_limit: Duration::from_secs(4 * 60),
+            ..Config::default()
         }
     );
     assert_eq!(Settings::default().schedule(), Config::default());

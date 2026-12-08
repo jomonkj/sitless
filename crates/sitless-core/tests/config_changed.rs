@@ -11,7 +11,36 @@ fn config(sit_min: u64, break_min: u64) -> Config {
         sitting: Duration::from_secs(sit_min * MIN),
         short_break: Duration::from_secs(break_min * MIN),
         idle_limit: Duration::from_secs(2 * MIN),
+        ..Config::default()
     }
+}
+
+#[test]
+fn a_longer_sitting_time_hides_a_warning_already_shown() {
+    let clock = FakeClock::new();
+    let state = State::new(config(30, 2), clock.now());
+    clock.advance(Duration::from_secs(29 * MIN + 30));
+    let (state, effects) = step(&state, &Event::Tick, clock.now());
+    assert!(matches!(effects.as_slice(), [Effect::ShowWarning { .. }]));
+    let (state, effects) = step(&state, &Event::ConfigChanged(config(45, 2)), clock.now());
+    assert_eq!(effects, vec![Effect::HideWarning]);
+    // The warning comes back a minute before the new break time.
+    clock.advance(Duration::from_secs(14 * MIN + 30));
+    let (_, effects) = step(&state, &Event::Tick, clock.now());
+    assert!(matches!(effects.as_slice(), [Effect::ShowWarning { .. }]));
+}
+
+#[test]
+fn a_change_that_keeps_the_break_close_keeps_the_warning() {
+    let clock = FakeClock::new();
+    let state = State::new(config(30, 2), clock.now());
+    clock.advance(Duration::from_secs(29 * MIN + 30));
+    let (state, _) = step(&state, &Event::Tick, clock.now());
+    let (state, effects) = step(&state, &Event::ConfigChanged(config(30, 5)), clock.now());
+    assert!(effects.is_empty());
+    clock.advance(Duration::from_secs(10));
+    let (_, effects) = step(&state, &Event::Tick, clock.now());
+    assert!(effects.is_empty(), "no second warning: {effects:?}");
 }
 
 #[test]
@@ -32,10 +61,10 @@ fn a_sitting_time_already_used_up_starts_the_break_on_the_next_tick() {
     let (state, effects) = step(&state, &Event::ConfigChanged(config(15, 3)), clock.now());
     assert!(effects.is_empty());
     let (state, effects) = step(&state, &Event::Tick, clock.now());
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::StartBreak { duration, .. }] if *duration == Duration::from_secs(3 * MIN)
-    ));
+    assert!(effects.iter().any(|e| matches!(
+        e,
+        Effect::StartBreak { duration, .. } if *duration == Duration::from_secs(3 * MIN)
+    )));
     assert_eq!(state.break_seconds_left(clock.now()), Some(3 * MIN));
 }
 
@@ -50,7 +79,7 @@ fn a_break_in_progress_keeps_its_length_and_the_next_sitting_uses_the_new_time()
     assert_eq!(state.break_seconds_left(clock.now()), Some(2 * MIN));
     clock.advance(Duration::from_secs(2 * MIN));
     let (state, effects) = step(&state, &Event::Tick, clock.now());
-    assert!(matches!(effects.as_slice(), [Effect::EndBreak { .. }]));
+    assert!(effects.iter().any(|e| matches!(e, Effect::EndBreak { .. })));
     assert_eq!(state.minutes_to_break(clock.now()), Some(50));
 }
 
@@ -124,6 +153,7 @@ mod properties {
                     match e {
                         Effect::StartBreak { duration, .. } => break_len = Some(duration.as_secs()),
                         Effect::EndBreak { .. } => break_len = None,
+                        _ => {}
                     }
                 }
                 if event == Event::Tick && let Some(m) = state.minutes_to_break(clock.now()) {

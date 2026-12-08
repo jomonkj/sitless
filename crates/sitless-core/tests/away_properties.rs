@@ -11,6 +11,7 @@ fn arb_config() -> impl Strategy<Value = Config> {
         sitting: Duration::from_secs(sit),
         short_break: Duration::from_secs(brk),
         idle_limit: Duration::from_secs(idle),
+        ..Config::default()
     })
 }
 
@@ -101,7 +102,11 @@ proptest! {
                 && idle >= config.idle_limit
                 && was_sitting
             {
-                prop_assert!(effects.is_empty(), "idle reset emitted {effects:?}");
+                // Only the warning, if it was up, goes away; no break is recorded.
+                prop_assert!(
+                    effects.iter().all(|e| *e == Effect::HideWarning),
+                    "idle reset emitted {effects:?}"
+                );
                 prop_assert_eq!(next.minutes_to_break(now), Some(full));
                 prop_assert_eq!(next.breaks_since_long_break(), state.breaks_since_long_break());
             }
@@ -153,6 +158,7 @@ proptest! {
                         on_break = false;
                         started = now;
                     }
+                    _ => {}
                 }
             }
             if matches!(event, Event::Wake | Event::Unlock) && !away && !on_break {

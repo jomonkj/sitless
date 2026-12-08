@@ -185,6 +185,13 @@ fn counts_saturate_instead_of_overflowing() {
     assert_eq!(h.day(day("2026-12-08")).breaks_taken, u32::MAX);
 }
 
+#[test]
+fn a_snoozed_break_is_not_counted_because_it_comes_back() {
+    let mut h = History::default();
+    h.record(day("2026-12-08"), Outcome::Snoozed);
+    assert_eq!(h, History::default());
+}
+
 mod properties {
     use super::*;
     use proptest::prelude::*;

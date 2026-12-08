@@ -5,10 +5,26 @@ import { listen } from "@tauri-apps/api/event";
 /** Snapshot sent by the Rust scheduler. The UI never keeps time itself. */
 export interface ViewState {
   minutesToBreak: number | null;
+  /** Seconds until the next break, for the warning; null on a break or paused. */
+  secondsToBreak: number | null;
   breakSecondsLeft: number | null;
   breakSecondsTotal: number | null;
   /** Exercise for the current break; null while sitting. */
   exercise: ExerciseView | null;
+  /** Name of the exercise the next break will use. */
+  nextExercise: string;
+  paused: boolean;
+  /** This break was snoozed once already, so Snooze is spent. */
+  snoozeUsed: boolean;
+  /** Skip break was pressed once; the next press skips. */
+  skipArmed: boolean;
+}
+
+/** Buttons the screens can press. Rust decides what each one does. */
+export type UserAction = "dismissWarning" | "takeBreakNow" | "snooze" | "skip";
+
+export function sendAction(action: UserAction): Promise<void> {
+  return invoke("user_action", { action });
 }
 
 export interface ExerciseView {

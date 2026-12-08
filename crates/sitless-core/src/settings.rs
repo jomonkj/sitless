@@ -101,6 +101,7 @@ impl Settings {
             sitting: minutes(self.breaks.sitting_time),
             short_break: minutes(self.breaks.break_time),
             idle_limit: minutes(self.breaks.idle_time),
+            ..Config::default()
         }
     }
 
