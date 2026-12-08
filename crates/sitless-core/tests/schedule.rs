@@ -40,6 +40,7 @@ fn break_starts_when_sitting_time_runs_out() {
             Effect::StartBreak {
                 kind: BreakKind::Short,
                 duration: secs(2 * MIN),
+                exercise: 0,
             },
             Effect::PlaySound(Sound::BreakStart),
         ]

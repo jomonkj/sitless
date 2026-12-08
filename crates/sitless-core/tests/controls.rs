@@ -36,7 +36,10 @@ fn warning_shows_60_seconds_before_the_break() {
     let (state, effects) = tick_after(&clock, &state, secs(29 * MIN - 1));
     assert!(effects.is_empty());
     let (_, effects) = tick_after(&clock, &state, secs(1));
-    assert_eq!(effects, vec![Effect::ShowWarning { starts_in: secs(60) }]);
+    assert_eq!(effects, vec![Effect::ShowWarning {
+            starts_in: secs(60),
+            exercise: 0
+        }]);
 }
 
 #[test]
@@ -83,6 +86,7 @@ fn sound_plays_at_break_start_and_end() {
             Effect::StartBreak {
                 kind: BreakKind::Short,
                 duration: secs(2 * MIN),
+                exercise: 0,
             },
             Effect::PlaySound(Sound::BreakStart),
         ]
@@ -110,6 +114,7 @@ fn take_a_break_now_starts_one_at_once() {
             Effect::StartBreak {
                 kind: BreakKind::Short,
                 duration: secs(2 * MIN),
+                exercise: 0,
             },
             Effect::PlaySound(Sound::BreakStart),
         ]
@@ -126,6 +131,7 @@ fn start_now_on_the_warning_hides_it_and_starts_the_break() {
     assert!(effects.contains(&Effect::StartBreak {
         kind: BreakKind::Short,
         duration: secs(2 * MIN),
+        exercise: 0,
     }));
 }
 
@@ -335,4 +341,36 @@ fn warning_can_be_turned_off() {
     let state = State::new(config, clock.now());
     let (_, effects) = tick_after(&clock, &state, secs(29 * MIN + 30));
     assert!(effects.is_empty(), "{effects:?}");
+}
+
+#[test]
+fn warning_names_the_exercise_of_the_coming_break() {
+    let (clock, state) = start();
+    // First break runs to the end, so the second uses exercise 1.
+    let (state, _) = tick_after(&clock, &state, secs(30 * MIN));
+    let (state, _) = tick_after(&clock, &state, secs(2 * MIN));
+    assert_eq!(state.next_exercise(), 1);
+    let (_, effects) = tick_after(&clock, &state, secs(29 * MIN));
+    assert_eq!(
+        effects,
+        vec![Effect::ShowWarning {
+            starts_in: secs(60),
+            exercise: 1
+        }]
+    );
+}
+
+#[test]
+fn a_snoozed_break_keeps_its_exercise_and_a_skipped_one_moves_on() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    assert_eq!(state.current_exercise(), Some(0));
+    let (state, _) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert_eq!(state.current_exercise(), None);
+    assert_eq!(state.next_exercise(), 0);
+    let (state, _) = tick_after(&clock, &state, secs(5 * MIN));
+    assert_eq!(state.current_exercise(), Some(0));
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    let (state, _) = step(&state, &user(UserAction::Skip), clock.now());
+    assert_eq!(state.next_exercise(), 1);
 }

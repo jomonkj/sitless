@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use proptest::prelude::*;
-use sitless_core::{Clock, Config, Effect, Event, FakeClock, Outcome, State, UserAction, step};
+use sitless_core::{
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, FakeClock, Outcome, State, UserAction, step,
+};
 
 fn arb_config() -> impl Strategy<Value = Config> {
     (1u64..=120 * 60, 1u64..=30 * 60).prop_map(|(sit, brk)| Config {
@@ -85,6 +87,25 @@ proptest! {
             }
             prop_assert_eq!(next.break_seconds_left(clock.now()).is_some(), active == 1);
             prop_assert_eq!(next.minutes_to_break(clock.now()).is_some(), active == 0);
+            state = next;
+        }
+    }
+
+    #[test]
+    fn breaks_use_the_exercises_in_turn(config in arb_config(), gaps in arb_gaps()) {
+        let clock = FakeClock::new();
+        let mut state = State::new(config, clock.now());
+        let mut started = 0usize;
+        for gap in gaps {
+            clock.advance(Duration::from_millis(gap));
+            let (next, effects) = step(&state, &Event::Tick, clock.now());
+            for effect in &effects {
+                if let Effect::StartBreak { exercise, .. } = *effect {
+                    prop_assert_eq!(exercise, started % BUILTIN_EXERCISES.len());
+                    prop_assert_eq!(next.current_exercise(), Some(exercise));
+                    started += 1;
+                }
+            }
             state = next;
         }
     }

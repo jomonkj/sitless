@@ -5,10 +5,12 @@
 //! [`FakeClock`].
 
 mod clock;
+mod exercises;
 
 use std::time::Duration;
 
 pub use clock::{Clock, FakeClock, Mono, SystemClock};
+pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,12 +79,18 @@ pub enum BreakKind {
 /// Work the shell must do after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Show the notice that a break starts in `starts_in`.
-    ShowWarning { starts_in: Duration },
+    /// Show the notice that a break with `BUILTIN_EXERCISES[exercise]`
+    /// starts in `starts_in`.
+    ShowWarning { starts_in: Duration, exercise: usize },
     /// Hide the warning notice.
     HideWarning,
-    /// Open the pause window and count down `duration`.
-    StartBreak { kind: BreakKind, duration: Duration },
+    /// Open the pause windows, count down `duration` and show
+    /// `BUILTIN_EXERCISES[exercise]` on the main monitor.
+    StartBreak {
+        kind: BreakKind,
+        duration: Duration,
+        exercise: usize,
+    },
     /// Close the pause window.
     EndBreak { outcome: Outcome },
     /// Play a short sound.
@@ -106,6 +114,7 @@ enum Phase {
     OnBreak {
         kind: BreakKind,
         ends: Mono,
+        exercise: usize,
         skip_armed: bool,
     },
     Paused { until: Mono },
@@ -118,6 +127,8 @@ pub struct State {
     phase: Phase,
     /// The current break has been snoozed once already.
     snooze_used: bool,
+    /// Index into `BUILTIN_EXERCISES` for the next break.
+    next_exercise: usize,
 }
 
 impl State {
@@ -126,7 +137,22 @@ impl State {
             config,
             phase: sitting_from(&config, now),
             snooze_used: false,
+            next_exercise: 0,
         }
+    }
+
+    /// Index into `BUILTIN_EXERCISES` of the exercise for the current
+    /// break, or `None` outside a break.
+    pub fn current_exercise(&self) -> Option<usize> {
+        match self.phase {
+            Phase::OnBreak { exercise, .. } => Some(exercise),
+            Phase::Sitting { .. } | Phase::Paused { .. } => None,
+        }
+    }
+
+    /// Index into `BUILTIN_EXERCISES` of the exercise the next break will use.
+    pub fn next_exercise(&self) -> usize {
+        self.next_exercise
     }
 
     /// Whole minutes (rounded up) until the next break, or `None` during a
@@ -202,11 +228,17 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
             Phase::OnBreak {
                 skip_armed: true, ..
             } => end_break(state, now, Outcome::Skipped),
-            Phase::OnBreak { kind, ends, .. } => {
+            Phase::OnBreak {
+                kind,
+                ends,
+                exercise,
+                ..
+            } => {
                 let mut next = *state;
                 next.phase = Phase::OnBreak {
                     kind,
                     ends,
+                    exercise,
                     skip_armed: true,
                 };
                 (next, Vec::new())
@@ -260,7 +292,8 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
                     warned: true,
                 };
                 let starts_in = break_due.saturating_since(now);
-                (next, vec![Effect::ShowWarning { starts_in }])
+                let exercise = state.next_exercise;
+                (next, vec![Effect::ShowWarning { starts_in, exercise }])
             }
             _ => (*state, Vec::new()),
         },
@@ -281,13 +314,19 @@ fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
     }
     let kind = BreakKind::Short;
     let duration = state.config.short_break;
+    let exercise = state.next_exercise;
     let mut next = *state;
     next.phase = Phase::OnBreak {
         kind,
         ends: now + duration,
+        exercise,
         skip_armed: false,
     };
-    effects.push(Effect::StartBreak { kind, duration });
+    effects.push(Effect::StartBreak {
+        kind,
+        duration,
+        exercise,
+    });
     effects.push(Effect::PlaySound(Sound::BreakStart));
     (next, effects)
 }
@@ -298,6 +337,10 @@ fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>)
     next.phase = sitting_from(&state.config, now);
     // A snoozed break comes back as the same break; any other end starts a new one.
     next.snooze_used = outcome == Outcome::Snoozed;
+    // A snoozed break keeps its exercise; a taken or skipped one moves on.
+    if outcome != Outcome::Snoozed {
+        next.next_exercise = (state.next_exercise + 1) % BUILTIN_EXERCISES.len();
+    }
     (next, vec![Effect::EndBreak { outcome }])
 }
 

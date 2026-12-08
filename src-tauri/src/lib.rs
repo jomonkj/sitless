@@ -1,29 +1,32 @@
-//! Tauri shell: owns the tray, the warning and pause windows, the global
-//! shortcuts and the sounds. It feeds `Tick` into the engine once a second,
-//! forwards the user's clicks and key presses as `UserAction`s, and applies
-//! the effects. All scheduling happens here in Rust; the webview only draws
-//! the view state it is sent.
+//! Tauri shell: owns the tray, the warning window, the pause windows (one
+//! per monitor), the global shortcuts and the sounds. It feeds `Tick` into
+//! the engine once a second, forwards the user's clicks and key presses as
+//! `UserAction`s, and applies the effects. All scheduling happens here in
+//! Rust; the webview only draws the view state it is sent.
 
+mod monitors;
 mod sound;
 
 use std::sync::Mutex;
 use std::time::Duration;
 
+use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
-use sitless_core::{Clock, Config, Effect, Event, State, SystemClock, UserAction, step};
+use sitless_core::{
+    BUILTIN_EXERCISES, Clock, Config, Effect, Event, SAFETY_LINE, State, SystemClock, UserAction,
+    step,
+};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
 };
 
-const PAUSE_WINDOW: &str = "pause";
+const PAUSE_PREFIX: &str = "pause-";
 const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
 const TAKE_BREAK_SHORTCUT: &str = "CmdOrCtrl+Shift+B";
 const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
-/// Shown on the warning until the exercise list exists (ticket #4).
-const NEXT_EXERCISE: &str = "Stand up and stretch";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -32,15 +35,30 @@ struct ViewState {
     minutes_to_break: Option<u64>,
     seconds_to_break: Option<u64>,
     break_seconds_left: Option<u64>,
+    break_seconds_total: Option<u64>,
+    exercise: Option<ExerciseView>,
+    /// Name of the exercise the next break will use, for the warning.
+    next_exercise: &'static str,
     paused: bool,
     snooze_used: bool,
     skip_armed: bool,
-    next_exercise: &'static str,
+}
+
+/// The exercise for the current break, shown on the main monitor.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ExerciseView {
+    name: &'static str,
+    why: &'static str,
+    steps: [&'static str; 3],
+    safety: &'static str,
 }
 
 struct Engine {
     clock: SystemClock,
     state: State,
+    /// Length of the current break, for the countdown ring.
+    break_total: Option<u64>,
     /// Last view sent, so the UI and tray are only updated on change.
     last_view: Option<ViewState>,
 }
@@ -52,6 +70,7 @@ impl Engine {
         Self {
             clock,
             state,
+            break_total: None,
             last_view: None,
         }
     }
@@ -59,6 +78,15 @@ impl Engine {
     fn handle(&mut self, event: Event) -> Vec<Effect> {
         let (state, effects) = step(&self.state, &event, self.clock.now());
         self.state = state;
+        for effect in &effects {
+            match effect {
+                Effect::StartBreak { duration, .. } => {
+                    self.break_total = Some(duration.as_secs());
+                }
+                Effect::EndBreak { .. } => self.break_total = None,
+                _ => {}
+            }
+        }
         effects
     }
 
@@ -68,12 +96,27 @@ impl Engine {
             minutes_to_break: self.state.minutes_to_break(now),
             seconds_to_break: self.state.seconds_to_break(now),
             break_seconds_left: self.state.break_seconds_left(now),
+            break_seconds_total: self.break_total,
+            exercise: self
+                .state
+                .current_exercise()
+                .and_then(|i| BUILTIN_EXERCISES.get(i))
+                .map(|e| ExerciseView {
+                    name: e.name,
+                    why: e.why,
+                    steps: e.steps,
+                    safety: SAFETY_LINE,
+                }),
+            next_exercise: exercise_name(self.state.next_exercise()),
             paused: self.state.is_paused(),
             snooze_used: self.state.snooze_used(),
             skip_armed: self.state.skip_armed(),
-            next_exercise: NEXT_EXERCISE,
         }
     }
+}
+
+fn exercise_name(index: usize) -> &'static str {
+    BUILTIN_EXERCISES.get(index).map_or("", |e| e.name)
 }
 
 /// Default schedule, with `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS`
@@ -159,33 +202,104 @@ async fn user_action(app: AppHandle, action: UiAction) -> Result<(), ()> {
     Ok(())
 }
 
-fn open_pause_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(w) = app.get_webview_window(PAUSE_WINDOW) {
-        return w.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
-        app,
-        PAUSE_WINDOW,
-        WebviewUrl::App("index.html#/pause".into()),
-    )
-    .title("Sitless break")
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .visible(false)
-    .build()?;
-    // Physical units from the monitor avoid mixed-DPI errors.
-    if let Some(m) = app.primary_monitor()? {
-        window.set_position(PhysicalPosition::new(m.position().x, m.position().y))?;
-        window.set_size(PhysicalSize::new(m.size().width, m.size().height))?;
-    }
-    window.show()?;
-    window.set_focus()
+/// Pause windows that are open now, and the screens they cover.
+#[derive(Default)]
+struct PauseWindows {
+    layout: Option<Layout>,
+    /// Bumped on every re-open so new labels never clash with windows
+    /// that are still closing.
+    generation: u64,
 }
 
-/// The small notice in the top-right corner. It does not take focus, so it
-/// never steals the user's typing.
+fn current_layout(app: &AppHandle) -> tauri::Result<Layout> {
+    let screen = |m: &tauri::Monitor| Screen {
+        x: m.position().x,
+        y: m.position().y,
+        width: m.size().width,
+        height: m.size().height,
+    };
+    let screens = app.available_monitors()?.iter().map(screen).collect();
+    let primary = app.primary_monitor()?.as_ref().map(screen);
+    Ok(Layout::new(screens, primary))
+}
+
+fn close_pause_windows(app: &AppHandle) -> tauri::Result<()> {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(PAUSE_PREFIX) {
+            window.close()?;
+        }
+    }
+    app.state::<Mutex<PauseWindows>>()
+        .lock()
+        .expect("pause lock")
+        .layout = None;
+    Ok(())
+}
+
+/// Closes any pause windows and opens one per screen in `layout`. The main
+/// screen gets the exercise; the others only the countdown.
+fn open_pause_windows(app: &AppHandle, layout: Layout) -> tauri::Result<()> {
+    close_pause_windows(app)?;
+    let generation = {
+        let pause = app.state::<Mutex<PauseWindows>>();
+        let mut pause = pause.lock().expect("pause lock");
+        pause.generation += 1;
+        pause.layout = Some(layout.clone());
+        pause.generation
+    };
+    let mut main_window = None;
+    for (i, (screen, is_main)) in layout.screens().enumerate() {
+        let url = format!("index.html#/pause?main={}", u8::from(is_main));
+        let window = WebviewWindowBuilder::new(
+            app,
+            format!("{PAUSE_PREFIX}{generation}-{i}"),
+            WebviewUrl::App(url.into()),
+        )
+        .title("Sitless break")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .focused(is_main)
+        .build()?;
+        // Physical units from the monitor avoid mixed-DPI errors.
+        window.set_position(PhysicalPosition::new(screen.x, screen.y))?;
+        window.set_size(PhysicalSize::new(screen.width, screen.height))?;
+        window.set_visible_on_all_workspaces(true)?;
+        window.show()?;
+        if is_main {
+            main_window = Some(window);
+        }
+    }
+    match main_window {
+        Some(w) => w.set_focus(),
+        None => Ok(()),
+    }
+}
+
+/// Tauri has no monitor-changed event, so during a break each tick
+/// compares the screens with the ones the windows were made for.
+fn follow_monitor_changes(app: &AppHandle) -> tauri::Result<()> {
+    let opened = app
+        .state::<Mutex<PauseWindows>>()
+        .lock()
+        .expect("pause lock")
+        .layout
+        .clone();
+    let Some(opened) = opened else {
+        return Ok(());
+    };
+    let now = current_layout(app)?;
+    if now != opened {
+        eprintln!("sitless: monitors changed during a break; re-creating pause windows");
+        open_pause_windows(app, now)?;
+    }
+    Ok(())
+}
+
+/// The small notice in the top-right corner of the main screen. It does
+/// not take focus, so it never steals the user's typing.
 fn open_warning_window(app: &AppHandle) -> tauri::Result<()> {
     if app.get_webview_window(WARNING_WINDOW).is_some() {
         return Ok(());
@@ -230,8 +344,8 @@ fn apply(app: &AppHandle, effect: &Effect) {
     let result = match effect {
         Effect::ShowWarning { .. } => open_warning_window(app),
         Effect::HideWarning => close_window(app, WARNING_WINDOW),
-        Effect::StartBreak { .. } => open_pause_window(app),
-        Effect::EndBreak { .. } => close_window(app, PAUSE_WINDOW),
+        Effect::StartBreak { .. } => current_layout(app).and_then(|l| open_pause_windows(app, l)),
+        Effect::EndBreak { .. } => close_pause_windows(app),
         Effect::PlaySound(s) => {
             sound::play(*s);
             Ok(())
@@ -245,7 +359,7 @@ fn apply(app: &AppHandle, effect: &Effect) {
 /// Run one event through the engine, apply its effects, and send the new
 /// view to the tray and the webviews if it changed.
 fn dispatch(app: &AppHandle, event: Event) {
-    let (effects, view, changed) = {
+    let (effects, view, tray_changed, view_changed) = {
         let engine = app.state::<Mutex<Engine>>();
         let mut engine = engine.lock().expect("engine lock");
         let effects = engine.handle(event);
@@ -253,12 +367,11 @@ fn dispatch(app: &AppHandle, event: Event) {
         let old = engine.last_view.replace(view.clone());
         let tray_changed = old.as_ref().map(tray_labels) != Some(tray_labels(&view));
         let view_changed = old.as_ref() != Some(&view);
-        (effects, view, (tray_changed, view_changed))
+        (effects, view, tray_changed, view_changed)
     };
     for effect in &effects {
         apply(app, effect);
     }
-    let (tray_changed, view_changed) = changed;
     if tray_changed {
         app.state::<Tray>().show(&view);
     }
@@ -298,6 +411,9 @@ fn spawn_scheduler(app: AppHandle) {
         loop {
             interval.tick().await;
             dispatch(&app, Event::Tick);
+            if let Err(e) = follow_monitor_changes(&app) {
+                eprintln!("sitless: could not check monitors: {e}");
+            }
         }
     });
 }
@@ -369,6 +485,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     builder
         .manage(Mutex::new(Engine::new()))
+        .manage(Mutex::new(PauseWindows::default()))
         .invoke_handler(tauri::generate_handler![get_view_state, user_action])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -401,10 +518,12 @@ mod tests {
             minutes_to_break: minutes,
             seconds_to_break: minutes.map(|m| m * 60),
             break_seconds_left: None,
+            break_seconds_total: None,
+            exercise: None,
+            next_exercise: exercise_name(0),
             paused,
             snooze_used: false,
             skip_armed: false,
-            next_exercise: NEXT_EXERCISE,
         }
     }
 
@@ -422,6 +541,12 @@ mod tests {
         assert_eq!(title, "12");
         assert_eq!(status, "Next break in 12 min");
         assert_eq!(pause, "Pause for 1 hour");
+    }
+
+    #[test]
+    fn warning_names_the_real_next_exercise() {
+        let engine = Engine::new();
+        assert_eq!(engine.view().next_exercise, "Stand and walk");
     }
 
     #[test]
