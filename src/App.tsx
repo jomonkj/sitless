@@ -1,3 +1,4 @@
+import FirstRunWindow from "./FirstRunWindow";
 import HistoryWindow from "./HistoryWindow";
 import PainPrompt from "./PainPrompt";
 import SettingsWindow from "./SettingsWindow";
@@ -142,5 +143,6 @@ export default function App() {
   if (hash.startsWith("#/pain")) return <PainPrompt />;
   if (hash.startsWith("#/history")) return <HistoryWindow />;
   if (hash.startsWith("#/settings")) return <SettingsWindow />;
+  if (hash.startsWith("#/first-run")) return <FirstRunWindow />;
   return null;
 }

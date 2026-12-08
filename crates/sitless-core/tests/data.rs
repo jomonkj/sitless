@@ -148,6 +148,20 @@ fn missing_fields_default_to_zero() {
 }
 
 #[test]
+fn the_first_run_screen_is_shown_until_it_is_done() {
+    let src = br#"{ "schema_version": 2, "days": {} }"#;
+    assert!(!data::decode(src).unwrap().first_run_done());
+    assert!(!History::default().first_run_done());
+
+    let mut h = History::default();
+    h.mark_first_run_done();
+    assert!(h.first_run_done());
+    let back = data::decode(&data::encode(&h)).unwrap();
+    assert!(back.first_run_done());
+    assert_eq!(back, h);
+}
+
+#[test]
 fn days_parse_and_print_as_iso_dates() {
     assert_eq!(day("2026-03-07").to_string(), "2026-03-07");
     assert_eq!(Day::new(2026, 3, 7), Some(day("2026-03-07")));

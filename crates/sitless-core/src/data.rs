@@ -27,7 +27,8 @@ pub type Migration = fn(Value) -> Value;
 /// `schema_version`; its layout is the same as version 1. Version 2 adds
 /// optional per-day fields (`sitting_secs`, `pain`, `pain_answered`) that
 /// default when missing, so its step is a no-op; the bump stops an older
-/// Sitless from rewriting the file without them.
+/// Sitless from rewriting the file without them. The optional top-level
+/// `first_run_done` came in before any release, so it shares version 2.
 const MIGRATIONS: &[Migration] = &[|v| v, |v| v];
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
@@ -160,9 +161,21 @@ pub const MAX_PAIN: u8 = 10;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     days: BTreeMap<Day, DayStats>,
+    /// The first-run screen's **I understand, start** was pressed.
+    first_run_done: bool,
 }
 
 impl History {
+    /// False until the first-run screen is finished; it shows until then.
+    pub fn first_run_done(&self) -> bool {
+        self.first_run_done
+    }
+
+    /// The first-run screen is finished and is not shown again.
+    pub fn mark_first_run_done(&mut self) {
+        self.first_run_done = true;
+    }
+
     /// Count a finished break on `day`. A snoozed break comes back later,
     /// so it is not counted.
     pub fn record(&mut self, day: Day, outcome: Outcome) {
@@ -227,6 +240,9 @@ impl History {
 struct FileV2 {
     schema_version: u32,
     days: BTreeMap<Day, DayStats>,
+    /// Optional: missing means the first-run screen has not been finished.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    first_run_done: bool,
 }
 
 impl Default for FileV2 {
@@ -234,6 +250,7 @@ impl Default for FileV2 {
         Self {
             schema_version: SCHEMA_VERSION,
             days: BTreeMap::new(),
+            first_run_done: false,
         }
     }
 }
@@ -298,7 +315,10 @@ pub fn decode(bytes: &[u8]) -> Result<History, DecodeError> {
     let value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
     let value = migrate(value, MIGRATIONS)?;
     let file: FileV2 = serde_json::from_value(value).map_err(invalid)?;
-    Ok(History { days: file.days })
+    Ok(History {
+        days: file.days,
+        first_run_done: file.first_run_done,
+    })
 }
 
 /// Write a data file at the current schema version.
@@ -306,6 +326,7 @@ pub fn encode(history: &History) -> Vec<u8> {
     let file = FileV2 {
         schema_version: SCHEMA_VERSION,
         days: history.days.clone(),
+        first_run_done: history.first_run_done,
     };
     let mut bytes = serde_json::to_vec_pretty(&file).expect("data always serialises");
     bytes.push(b'\n');

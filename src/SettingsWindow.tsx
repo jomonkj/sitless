@@ -356,6 +356,12 @@ function GeneralSection({ s, update }: { s: Settings; update: (s: Settings) => v
   return (
     <>
       <Switch
+        label="Start at login"
+        help="Open Sitless when you sign in to this computer."
+        on={s.general.start_at_login}
+        onChange={(on) => update({ ...s, general: { ...s.general, start_at_login: on } })}
+      />
+      <Switch
         label="Check for updates"
         help="Sitless asks before it installs a new version."
         on={s.general.check_for_updates}
