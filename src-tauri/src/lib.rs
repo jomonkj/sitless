@@ -3,6 +3,7 @@
 //! sleep/lock events and idle time) and applies its effects. All scheduling happens
 //! here in Rust; the webview only draws the view state it is sent.
 
+mod checkin;
 pub mod config_file;
 mod monitors;
 mod platform;
@@ -31,6 +32,7 @@ use tauri::{
 
 const PAUSE_PREFIX: &str = "pause-";
 const VIEW_STATE_EVENT: &str = "view-state";
+const HISTORY_MENU_ID: &str = "history";
 const MENU_CHECK_NOW: &str = "check-updates";
 const MENU_AUTO_CHECK: &str = "auto-check-updates";
 const MENU_SETTINGS: &str = "settings";
@@ -132,7 +134,7 @@ fn schedule(settings: &Settings) -> Config {
 }
 
 /// Today's date in the local time zone.
-fn local_today() -> Day {
+pub(crate) fn local_today() -> Day {
     let d = jiff::ZonedDateTime::now().date();
     Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
 }
@@ -316,7 +318,12 @@ fn apply(app: &AppHandle, effect: &Effect) {
         Effect::StartBreak { .. } => current_layout(app).and_then(|l| open_pause_windows(app, l)),
         Effect::EndBreak { outcome } => {
             record(app, *outcome);
-            close_pause_windows(app)
+            checkin::history_changed(app);
+            let closed = close_pause_windows(app);
+            if *outcome == sitless_core::Outcome::Taken {
+                checkin::after_taken_break(app);
+            }
+            closed
         }
     };
     if let Err(e) = result {
@@ -331,8 +338,12 @@ fn spawn_scheduler(app: AppHandle, tray: Tray, mut platform: Box<dyn Platform + 
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_view = None;
         let mut last_today = None;
+        let mut sitting = checkin::SittingTime::new();
+        // Sitting phase since the last tick: not on a break, not asleep or locked.
+        let mut was_sitting = false;
         loop {
             interval.tick().await;
+            sitting.tick(&app, was_sitting);
             let (effects, view) = {
                 let engine = app.state::<Mutex<Engine>>();
                 let mut engine = engine.lock().expect("engine lock");
@@ -346,20 +357,24 @@ fn spawn_scheduler(app: AppHandle, tray: Tray, mut platform: Box<dyn Platform + 
                         log_presence(&event, &engine);
                     }
                 }
+                was_sitting =
+                    !engine.state.is_stopped() && engine.state.current_exercise().is_none();
                 (effects, engine.view())
             };
             for effect in &effects {
                 apply(&app, effect);
             }
-            // Refresh after a break is recorded and when the day changes.
+            // Refresh after a break is recorded and when the day changes;
+            // not for sitting time, which changes every second.
             let today = {
                 let store = app.state::<Mutex<Store>>();
                 let store = store.lock().expect("store lock");
                 store.today(local_today())
             };
-            if last_today != Some(today) {
+            let counts = (today.breaks_taken, today.breaks_skipped);
+            if last_today != Some(counts) {
                 tray.show_today(today);
-                last_today = Some(today);
+                last_today = Some(counts);
             }
             if view.break_seconds_left.is_some()
                 && let Err(e) = follow_monitor_changes(&app)
@@ -379,11 +394,25 @@ fn spawn_scheduler(app: AppHandle, tray: Tray, mut platform: Box<dyn Platform + 
     });
 }
 
+/// Write sitting time that is still only in memory.
+fn save_on_exit(app: &AppHandle) {
+    if let Some(store) = app.try_state::<Mutex<Store>>()
+        && let Err(e) = store.lock().expect("store lock").save()
+    {
+        eprintln!("sitless: could not save on quit: {e}");
+    }
+}
+
 fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
     match event.id().as_ref() {
         MENU_SETTINGS => {
             if let Err(e) = settings::open_window(app) {
                 eprintln!("sitless: could not open settings: {e}");
+            }
+        }
+        HISTORY_MENU_ID => {
+            if let Err(e) = checkin::open_history(app) {
+                eprintln!("sitless: could not open History: {e}");
             }
         }
         MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
@@ -421,6 +450,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         false,
         None::<&str>,
     )?;
+    let history = MenuItem::with_id(app, HISTORY_MENU_ID, "History", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let check_now = MenuItem::with_id(
@@ -445,6 +475,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         &[
             &status,
             &today,
+            &history,
             &separator,
             &settings,
             &check_now,
@@ -479,12 +510,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(PauseWindows::default()))
+        .manage(checkin::PendingPain::default())
         .invoke_handler(tauri::generate_handler![
             get_view_state,
             settings::get_settings,
             settings::save_settings,
             settings::export_settings,
             settings::import_settings,
+            checkin::answer_pain,
+            checkin::get_history,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -518,7 +552,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                save_on_exit(app);
+            }
             // A tray app keeps running when its last window closes.
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event
                 && code.is_none()
