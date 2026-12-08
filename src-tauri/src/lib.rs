@@ -2,6 +2,8 @@
 //! engine once a second and applies its effects. All scheduling happens
 //! here in Rust; the webview only draws the view state it is sent.
 
+pub mod store;
+
 use std::sync::Mutex;
 use std::time::Duration;
 
