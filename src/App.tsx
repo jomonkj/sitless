@@ -1,3 +1,5 @@
+import HistoryWindow from "./HistoryWindow";
+import PainPrompt from "./PainPrompt";
 import { type ExerciseView, formatCountdown, sendAction, useViewState } from "./viewState";
 
 const RING_R = 170;
@@ -135,5 +137,7 @@ export default function App() {
   if (hash.startsWith("#/warning")) {
     return <WarningScreen />;
   }
+  if (hash.startsWith("#/pain")) return <PainPrompt />;
+  if (hash.startsWith("#/history")) return <HistoryWindow />;
   return null;
 }

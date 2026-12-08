@@ -18,14 +18,16 @@ fn recording_outcomes_counts_them_per_day() {
         h.day(day("2026-12-08")),
         DayStats {
             breaks_taken: 2,
-            breaks_skipped: 1
+            breaks_skipped: 1,
+            ..DayStats::default()
         }
     );
     assert_eq!(
         h.day(day("2026-12-09")),
         DayStats {
             breaks_taken: 1,
-            breaks_skipped: 0
+            breaks_skipped: 0,
+            ..DayStats::default()
         }
     );
     assert_eq!(h.day(day("2026-12-10")), DayStats::default());
@@ -48,11 +50,11 @@ fn encoded_file_is_readable_json_with_a_schema_version() {
     assert_eq!(
         json,
         serde_json::json!({
-            "schema_version": 1,
-            "days": { "2026-12-08": { "breaks_taken": 1, "breaks_skipped": 0 } }
+            "schema_version": 2,
+            "days": { "2026-12-08": { "breaks_taken": 1, "breaks_skipped": 0, "sitting_secs": 0 } }
         })
     );
-    assert_eq!(SCHEMA_VERSION, 1);
+    assert_eq!(SCHEMA_VERSION, 2);
 }
 
 #[test]
@@ -64,11 +66,12 @@ fn a_file_without_schema_version_is_migrated_from_version_0() {
         h.day(day("2026-12-08")),
         DayStats {
             breaks_taken: 3,
-            breaks_skipped: 0
+            breaks_skipped: 0,
+            ..DayStats::default()
         }
     );
     let json: serde_json::Value = serde_json::from_slice(&data::encode(&h)).unwrap();
-    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["schema_version"], 2);
 }
 
 #[test]

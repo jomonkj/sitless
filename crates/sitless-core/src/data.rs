@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -16,15 +17,18 @@ use serde_json::Value;
 use crate::Outcome;
 
 /// Version written into every new data file.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Upgrades a file one version: entry `i` turns version `i` into `i + 1`.
 /// It does not need to set `schema_version`; [`migrate`] does that.
 pub type Migration = fn(Value) -> Value;
 
 /// Forward migrations, oldest first. Version 0 is a file with no
-/// `schema_version`; its layout is the same as version 1.
-const MIGRATIONS: &[Migration] = &[|v| v];
+/// `schema_version`; its layout is the same as version 1. Version 2 adds
+/// optional per-day fields (`sitting_secs`, `pain`, `pain_answered`) that
+/// default when missing, so its step is a no-op; the bump stops an older
+/// Sitless from rewriting the file without them.
+const MIGRATIONS: &[Migration] = &[|v| v, |v| v];
 const _: () = assert!(MIGRATIONS.len() == SCHEMA_VERSION as usize);
 
 /// A calendar day in the user's local time zone, written `YYYY-MM-DD`.
@@ -48,6 +52,27 @@ impl Day {
             _ => return None,
         };
         (year <= 9999 && (1..=days_in_month).contains(&day)).then_some(Self { year, month, day })
+    }
+
+    /// The day after, or `None` after 9999-12-31.
+    pub fn next(self) -> Option<Self> {
+        let Self { year, month, day } = self;
+        Self::new(year, month, day + 1)
+            .or_else(|| Self::new(year, month + 1, 1))
+            .or_else(|| Self::new(year + 1, 1, 1))
+    }
+
+    /// The day before, or `None` before 0000-01-01.
+    pub fn prev(self) -> Option<Self> {
+        let Self { year, month, day } = self;
+        if day > 1 {
+            return Self::new(year, month, day - 1);
+        }
+        let (year, month) = match month {
+            1 => (year.checked_sub(1)?, 12),
+            m => (year, m - 1),
+        };
+        (28..=31).rev().find_map(|d| Self::new(year, month, d))
     }
 }
 
@@ -109,7 +134,27 @@ impl<'de> Deserialize<'de> for Day {
 pub struct DayStats {
     pub breaks_taken: u32,
     pub breaks_skipped: u32,
+    /// Time spent sitting (Sitless running, not on a break), in seconds.
+    pub sitting_secs: u64,
+    /// Back-pain score 0..=10 from the daily check-in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pain: Option<u8>,
+    /// The check-in was answered (a score or "Not today"), so it is not
+    /// asked again that day.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pain_answered: bool,
 }
+
+/// The user's reply to "How is your back today?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PainAnswer {
+    /// 0 = no pain, 10 = worst pain. Higher values are kept as 10.
+    Score(u8),
+    NotToday,
+}
+
+/// Highest pain score.
+pub const MAX_PAIN: u8 = 10;
 
 /// Everything in `data.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -137,17 +182,54 @@ impl History {
     pub fn day(&self, day: Day) -> DayStats {
         self.days.get(&day).copied().unwrap_or_default()
     }
+
+    /// Add sitting time to `day` (whole seconds; the rest is dropped).
+    pub fn add_sitting(&mut self, day: Day, time: Duration) {
+        let stats = self.days.entry(day).or_default();
+        stats.sitting_secs = stats.sitting_secs.saturating_add(time.as_secs());
+    }
+
+    /// The daily check-in is due: `day` has a completed break and no
+    /// answer yet. Days are local dates, so this resets at local midnight.
+    pub fn should_ask_pain(&self, day: Day) -> bool {
+        let stats = self.day(day);
+        stats.breaks_taken > 0 && !stats.pain_answered
+    }
+
+    /// Store the check-in answer. One entry per day: once `day` has an
+    /// answer, later ones are ignored.
+    pub fn answer_pain(&mut self, day: Day, answer: PainAnswer) {
+        let stats = self.days.entry(day).or_default();
+        if stats.pain_answered {
+            return;
+        }
+        stats.pain_answered = true;
+        if let PainAnswer::Score(score) = answer {
+            stats.pain = Some(score.min(MAX_PAIN));
+        }
+    }
+
+    /// The `count` days up to and including `end`, oldest first, with zero
+    /// stats for days with no record. Shorter only near year 0.
+    pub fn days_ending(&self, end: Day, count: usize) -> Vec<(Day, DayStats)> {
+        let mut out: Vec<_> = std::iter::successors(Some(end), |d| d.prev())
+            .take(count)
+            .map(|d| (d, self.day(d)))
+            .collect();
+        out.reverse();
+        out
+    }
 }
 
 /// On-disk layout of the current schema version.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
-struct FileV1 {
+struct FileV2 {
     schema_version: u32,
     days: BTreeMap<Day, DayStats>,
 }
 
-impl Default for FileV1 {
+impl Default for FileV2 {
     fn default() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -215,13 +297,13 @@ pub fn migrate(mut value: Value, migrations: &[Migration]) -> Result<Value, Deco
 pub fn decode(bytes: &[u8]) -> Result<History, DecodeError> {
     let value: Value = serde_json::from_slice(bytes).map_err(invalid)?;
     let value = migrate(value, MIGRATIONS)?;
-    let file: FileV1 = serde_json::from_value(value).map_err(invalid)?;
+    let file: FileV2 = serde_json::from_value(value).map_err(invalid)?;
     Ok(History { days: file.days })
 }
 
 /// Write a data file at the current schema version.
 pub fn encode(history: &History) -> Vec<u8> {
-    let file = FileV1 {
+    let file = FileV2 {
         schema_version: SCHEMA_VERSION,
         days: history.days.clone(),
     };

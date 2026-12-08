@@ -5,6 +5,7 @@
 //! `UserAction`s, and applies the effects. All scheduling happens here in
 //! Rust; the webview only draws the view state it is sent.
 
+mod checkin;
 mod monitors;
 mod platform;
 mod sound;
@@ -34,6 +35,7 @@ const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
 const TAKE_BREAK_SHORTCUT: &str = "CmdOrCtrl+Shift+B";
 const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
+const HISTORY_MENU_ID: &str = "history";
 const MENU_CHECK_NOW: &str = "check-updates";
 const MENU_AUTO_CHECK: &str = "auto-check-updates";
 
@@ -156,7 +158,7 @@ fn config_from_env() -> Config {
 }
 
 /// Today's date in the local time zone.
-fn local_today() -> Day {
+pub(crate) fn local_today() -> Day {
     let d = jiff::ZonedDateTime::now().date();
     Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
 }
@@ -404,8 +406,13 @@ fn apply(app: &AppHandle, effect: &Effect) {
             // A snoozed break comes back later, so only its real end counts.
             if *outcome != sitless_core::Outcome::Snoozed {
                 record(app, *outcome);
+                checkin::history_changed(app);
             }
-            close_pause_windows(app)
+            let closed = close_pause_windows(app);
+            if *outcome == sitless_core::Outcome::Taken {
+                checkin::after_taken_break(app);
+            }
+            closed
         }
         Effect::PlaySound(s) => {
             sound::play(*s);
@@ -486,18 +493,29 @@ fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_today = None;
+        let mut sitting = checkin::SittingTime::new();
+        // Sitting phase since the last tick: not on a break, not asleep or locked.
+        let mut was_sitting = false;
         loop {
             interval.tick().await;
+            sitting.tick(&app, was_sitting);
             dispatch_all(&app, tick_events(&mut *platform));
-            // Refresh after a break is recorded and when the day changes.
+            was_sitting = {
+                let engine = app.state::<Mutex<Engine>>();
+                let engine = engine.lock().expect("engine lock");
+                !engine.state.is_stopped() && engine.state.current_exercise().is_none()
+            };
+            // Refresh after a break is recorded and when the day changes;
+            // not for sitting time, which changes every second.
             let today = {
                 let store = app.state::<Mutex<Store>>();
                 let store = store.lock().expect("store lock");
                 store.today(local_today())
             };
-            if last_today != Some(today) {
+            let counts = (today.breaks_taken, today.breaks_skipped);
+            if last_today != Some(counts) {
                 app.state::<Tray>().show_today(today);
-                last_today = Some(today);
+                last_today = Some(counts);
             }
             if let Err(e) = follow_monitor_changes(&app) {
                 eprintln!("sitless: could not check monitors: {e}");
@@ -506,10 +524,24 @@ fn spawn_scheduler(app: AppHandle, mut platform: Box<dyn Platform + Send>) {
     });
 }
 
+/// Write sitting time that is still only in memory.
+fn save_on_exit(app: &AppHandle) {
+    if let Some(store) = app.try_state::<Mutex<Store>>()
+        && let Err(e) = store.lock().expect("store lock").save()
+    {
+        eprintln!("sitless: could not save on quit: {e}");
+    }
+}
+
 fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
     match event.id().as_ref() {
         "take" => send(app, Event::User(UserAction::TakeBreakNow)),
         "pause" => toggle_pause(app),
+        HISTORY_MENU_ID => {
+            if let Err(e) = checkin::open_history(app) {
+                eprintln!("sitless: could not open History: {e}");
+            }
+        }
         MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
         MENU_AUTO_CHECK => {
             // The OS has already flipped the check mark; follow it.
@@ -552,6 +584,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         false,
         None::<&str>,
     )?;
+    let history = MenuItem::with_id(app, HISTORY_MENU_ID, "History", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let check_now = MenuItem::with_id(
         app,
@@ -576,6 +609,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         &[
             &status,
             &today,
+            &history,
             &separator,
             &take,
             &pause,
@@ -639,7 +673,13 @@ pub fn run() {
             updates::enabled_from_env(),
         )))
         .manage(Mutex::new(PauseWindows::default()))
-        .invoke_handler(tauri::generate_handler![get_view_state, user_action])
+        .manage(checkin::PendingPain::default())
+        .invoke_handler(tauri::generate_handler![
+            get_view_state,
+            user_action,
+            checkin::answer_pain,
+            checkin::get_history
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -661,7 +701,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                save_on_exit(app);
+            }
             // A tray app keeps running when its last window closes.
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event
                 && code.is_none()
