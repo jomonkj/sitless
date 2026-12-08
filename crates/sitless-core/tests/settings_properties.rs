@@ -3,15 +3,37 @@
 use proptest::prelude::*;
 use sitless_core::settings::{ActiveSettings, Reload, Settings, encode, parse};
 
-fn arb_settings() -> impl Strategy<Value = Settings> {
-    (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>()).prop_map(|(sit, brk, idle, upd)| {
-        let mut s = Settings::default();
-        s.breaks.sitting_time = sit * 5;
-        s.breaks.break_time = brk;
-        s.breaks.idle_time = idle;
-        s.general.check_for_updates = upd;
-        s
+/// A meeting list as the parser keeps it: trimmed, not blank, no name
+/// twice (case ignored), at most 50 names of at most 80 characters.
+fn arb_apps() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec("\\PC{1,80}", 0..8).prop_map(|names| {
+        let mut out: Vec<String> = Vec::new();
+        for n in names {
+            let n = n.trim().to_string();
+            if !n.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+                out.push(n);
+            }
+        }
+        out
     })
+}
+
+fn arb_settings() -> impl Strategy<Value = Settings> {
+    (
+        (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>()),
+        any::<bool>(),
+        arb_apps(),
+    )
+        .prop_map(|((sit, brk, idle, upd), wait, apps)| {
+            let mut s = Settings::default();
+            s.breaks.sitting_time = sit * 5;
+            s.breaks.break_time = brk;
+            s.breaks.idle_time = idle;
+            s.general.check_for_updates = upd;
+            s.meetings.wait_during_fullscreen = wait;
+            s.meetings.apps = apps;
+            s
+        })
 }
 
 /// A valid file with some bytes deleted, replaced or inserted: closer to
@@ -71,13 +93,13 @@ proptest! {
         start in arb_settings(),
         inputs in prop::collection::vec(arb_input(), 1..8),
     ) {
-        let mut live = ActiveSettings::new(start);
+        let mut live = ActiveSettings::new(start.clone());
         let mut last_good = start;
         for src in inputs {
             let result = live.reload(&src);
             match parse(&src) {
                 Ok(s) => {
-                    let expected = if s == last_good { Reload::Unchanged } else { Reload::Changed(s) };
+                    let expected = if s == last_good { Reload::Unchanged } else { Reload::Changed(s.clone()) };
                     prop_assert_eq!(result, expected);
                     prop_assert_eq!(live.error(), None);
                     last_good = s;
@@ -87,7 +109,7 @@ proptest! {
                     prop_assert_eq!(result, Reload::Rejected(e));
                 }
             }
-            prop_assert_eq!(*live.settings(), last_good);
+            prop_assert_eq!(live.settings(), &last_good);
         }
     }
 }
@@ -103,7 +125,7 @@ fn a_fixed_file_clears_the_error() {
     assert!(live.error().is_some());
     let mut fixed = Settings::default();
     fixed.breaks.idle_time = 5;
-    assert_eq!(live.reload("breaks.idle_time = 5"), Reload::Changed(fixed));
+    assert_eq!(live.reload("breaks.idle_time = 5"), Reload::Changed(fixed.clone()));
     assert_eq!(live.error(), None);
     assert_eq!(*live.settings(), fixed);
 }
@@ -114,7 +136,7 @@ fn replace_sets_new_settings_and_clears_the_error() {
     let _ = live.reload("not toml");
     let mut s = Settings::default();
     s.breaks.break_time = 7;
-    live.replace(s);
+    live.replace(s.clone());
     assert_eq!(*live.settings(), s);
     assert_eq!(live.error(), None);
 }

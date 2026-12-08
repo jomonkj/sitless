@@ -2,7 +2,8 @@
 //!
 //! Pure text <-> settings conversion; the shell owns the file. Every
 //! option in the Settings window has a key with the same name, under a
-//! table named after its Settings section (`[breaks]`, `[general]`).
+//! table named after its Settings section (`[breaks]`, `[meetings]`,
+//! `[general]`).
 //! Missing keys take their default. Unknown keys, wrong types and values
 //! out of range are errors that name the line, so a bad edit can be shown
 //! to the user while the last good settings stay active.
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
 use crate::Config;
+use crate::meetings::DEFAULT_APPS;
 
 /// Name of the settings file inside the app data folder.
 pub const FILE_NAME: &str = "config.toml";
@@ -50,11 +52,35 @@ pub const IDLE_TIME: Limits = Limits {
     step: 1,
 };
 
+/// Most apps the meeting list may hold.
+pub const MAX_APPS: usize = 50;
+/// Longest app name, in characters.
+pub const MAX_APP_NAME: usize = 80;
+
 /// Everything the user can set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub breaks: Breaks,
+    pub meetings: Meetings,
     pub general: General,
+}
+
+/// The **Meetings** section.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Meetings {
+    /// No break while a video, slide show or game fills the screen.
+    pub wait_during_fullscreen: bool,
+    /// No break while one of these apps is in front.
+    pub apps: Vec<String>,
+}
+
+impl Default for Meetings {
+    fn default() -> Self {
+        Self {
+            wait_during_fullscreen: true,
+            apps: DEFAULT_APPS.iter().map(|a| a.to_string()).collect(),
+        }
+    }
 }
 
 /// The **Breaks** section. Times are whole minutes.
@@ -101,6 +127,7 @@ impl Settings {
             sitting: minutes(self.breaks.sitting_time),
             short_break: minutes(self.breaks.break_time),
             idle_limit: minutes(self.breaks.idle_time),
+            wait_fullscreen: self.meetings.wait_during_fullscreen,
             ..Config::default()
         }
     }
@@ -111,6 +138,9 @@ impl Settings {
         check("sitting_time", SITTING_TIME, b.sitting_time.into(), None)?;
         check("break_time", BREAK_TIME, b.break_time.into(), None)?;
         check("idle_time", IDLE_TIME, b.idle_time.into(), None)?;
+        let names: Vec<(&str, Option<Range<usize>>)> =
+            self.meetings.apps.iter().map(|a| (a.as_str(), None)).collect();
+        check_apps("", &names, None)?;
         Ok(())
     }
 }
@@ -187,13 +217,59 @@ fn check(
     })
 }
 
+/// Checks the meeting list: names not blank or too long, none twice
+/// (case ignored), at most [`MAX_APPS`]. `list` is the span of the whole
+/// array; each name may carry its own span. Names are checked as given:
+/// the parser trims them first.
+fn check_apps(
+    src: &str,
+    names: &[(&str, Option<Range<usize>>)],
+    list: Option<Range<usize>>,
+) -> Result<(), ConfigError> {
+    if names.len() > MAX_APPS {
+        return Err(error_at(
+            src,
+            list,
+            format!("apps can list at most {MAX_APPS} apps, not {}", names.len()),
+        ));
+    }
+    for (i, (name, span)) in names.iter().enumerate() {
+        let message = if name.trim().is_empty() {
+            Some("an app name in apps is empty".to_string())
+        } else if name.chars().count() > MAX_APP_NAME {
+            Some(format!(
+                "an app name in apps is longer than {MAX_APP_NAME} characters"
+            ))
+        } else if names[..i]
+            .iter()
+            .any(|(other, _)| other.trim().eq_ignore_ascii_case(name.trim()))
+        {
+            Some(format!("{} is in apps twice", name.trim()))
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            return Err(error_at(src, span.clone().or(list.clone()), message));
+        }
+    }
+    Ok(())
+}
+
 /// File layout as written, with spans for error lines. Numbers are read
 /// as `i64` so a negative or huge value gets a range message, not a type error.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct RawFile {
     breaks: RawBreaks,
+    meetings: RawMeetings,
     general: RawGeneral,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawMeetings {
+    wait_during_fullscreen: Option<bool>,
+    apps: Option<Spanned<Vec<Spanned<String>>>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -245,13 +321,43 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             .check_for_updates
             .unwrap_or(defaults.general.check_for_updates),
     };
-    Ok(Settings { breaks, general })
+    let apps = match raw.meetings.apps {
+        None => defaults.meetings.apps,
+        Some(list) => {
+            let span = list.span();
+            let items = list.into_inner();
+            let names: Vec<(&str, Option<Range<usize>>)> = items
+                .iter()
+                .map(|n| (n.get_ref().trim(), Some(n.span())))
+                .collect();
+            check_apps(src, &names, Some(span))?;
+            names.iter().map(|(n, _)| n.to_string()).collect()
+        }
+    };
+    let meetings = Meetings {
+        wait_during_fullscreen: raw
+            .meetings
+            .wait_during_fullscreen
+            .unwrap_or(defaults.meetings.wait_during_fullscreen),
+        apps,
+    };
+    Ok(Settings {
+        breaks,
+        meetings,
+        general,
+    })
 }
 
 /// Write `config.toml`, with a comment for every key.
 pub fn encode(settings: &Settings) -> String {
     let b = &settings.breaks;
+    let m = &settings.meetings;
     let g = &settings.general;
+    let apps: Vec<String> = m
+        .apps
+        .iter()
+        .map(|a| toml::Value::String(a.clone()).to_string())
+        .collect();
     format!(
         "# Sitless settings. Every option in the Settings window is here, with the same name.\n\
          # Save the file and Sitless reloads it. If a value is wrong, Sitless keeps the\n\
@@ -266,6 +372,13 @@ pub fn encode(settings: &Settings) -> String {
          # Away from the keyboard and mouse this long? It counts as a break: {} to {}.\n\
          idle_time = {}\n\
          \n\
+         [meetings]\n\
+         # No break while a video, slide show or game fills the screen.\n\
+         wait_during_fullscreen = {}\n\
+         # No break while one of these apps is in front; it starts when you leave the app.\n\
+         # Write the app's name as macOS shows it, or its bundle id. At most {} apps.\n\
+         apps = [{}]\n\
+         \n\
          [general]\n\
          # Look for a new version once a day. Sitless asks before it installs.\n\
          check_for_updates = {}\n",
@@ -279,6 +392,9 @@ pub fn encode(settings: &Settings) -> String {
         IDLE_TIME.min,
         IDLE_TIME.max,
         b.idle_time,
+        m.wait_during_fullscreen,
+        MAX_APPS,
+        apps.join(", "),
         g.check_for_updates,
     )
 }
@@ -326,7 +442,7 @@ impl ActiveSettings {
                 if s == self.settings {
                     Reload::Unchanged
                 } else {
-                    self.settings = s;
+                    self.settings = s.clone();
                     Reload::Changed(s)
                 }
             }
