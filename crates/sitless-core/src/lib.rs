@@ -5,6 +5,7 @@
 //! [`FakeClock`].
 
 mod clock;
+pub mod data;
 
 use std::time::Duration;
 
@@ -53,6 +54,8 @@ pub enum Effect {
 pub enum Outcome {
     /// The break ran to 0:00.
     Taken,
+    /// The user skipped the break.
+    Skipped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
