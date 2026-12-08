@@ -113,7 +113,8 @@ pub fn finish_first_run(app: AppHandle, choice: FirstRunChoice) -> Result<u64, S
 #[cfg(desktop)]
 pub fn set_start_at_login(app: &AppHandle, on: bool) {
     use tauri_plugin_autostart::ManagerExt;
-    if std::env::var_os("SITLESS_NO_AUTOSTART").is_some() {
+    // Debug builds only: lets a test run leave the login items alone.
+    if crate::dev_env("SITLESS_NO_AUTOSTART").is_some() {
         eprintln!("sitless: SITLESS_NO_AUTOSTART set; start at login left as it is");
         return;
     }

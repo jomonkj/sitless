@@ -201,13 +201,23 @@ fn wall_now() -> Wall {
     Wall::new(now.timestamp().as_second(), now.offset().seconds())
 }
 
-/// The schedule for `settings`, with `SITLESS_SITTING_SECS` /
-/// `SITLESS_BREAK_SECS` / `SITLESS_IDLE_SECS` overrides for trying the
-/// break loop without waiting 15 minutes or more.
+/// A developer override from the environment. Read only in debug builds,
+/// so a release build always follows `config.toml` and the app data folder.
+pub(crate) fn dev_env(name: &str) -> Option<std::ffi::OsString> {
+    if cfg!(debug_assertions) {
+        std::env::var_os(name)
+    } else {
+        None
+    }
+}
+
+/// The schedule for `settings`. Debug builds also read
+/// `SITLESS_SITTING_SECS` / `SITLESS_BREAK_SECS` / `SITLESS_IDLE_SECS`, for
+/// trying the break loop without waiting 15 minutes or more.
 fn schedule(settings: &Settings) -> Config {
     let secs = |name: &str| {
-        std::env::var(name)
-            .ok()
+        dev_env(name)
+            .and_then(|v| v.into_string().ok())
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|&s| s > 0)
             .map(Duration::from_secs)
@@ -227,10 +237,11 @@ pub(crate) fn local_today() -> Day {
     Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
 }
 
-/// Where `data.json` and `config.toml` live: the app data folder, or
-/// `SITLESS_DATA_DIR` (for trying the app without touching real data).
+/// Where `data.json` and `config.toml` live: the app data folder, or in a
+/// debug build `SITLESS_DATA_DIR` (for trying the app without touching
+/// real data).
 fn data_dir(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
-    match std::env::var_os("SITLESS_DATA_DIR") {
+    match dev_env("SITLESS_DATA_DIR") {
         Some(dir) => Ok(dir.into()),
         None => app.path().app_data_dir(),
     }
