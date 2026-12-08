@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use sitless_core::settings::{Reload, Settings};
+use sitless_core::settings::{ExerciseSetting, Reload, Settings};
 use sitless_lib::config_file::ConfigFile;
 
 fn with_sitting(minutes: u32) -> Settings {
@@ -139,4 +139,40 @@ fn importing_a_bad_file_changes_nothing() {
     assert!(file.import(&dir.path().join("missing.toml")).is_err());
     assert_eq!(*file.settings(), Settings::default());
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn a_custom_exercise_survives_a_restart_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut file = ConfigFile::open(path.clone());
+    let mut s = Settings::default();
+    s.exercises.list[0].on = false;
+    s.exercises.list.push(ExerciseSetting {
+        name: " Pelvic tilt ".into(),
+        why: "From my physio.".into(),
+        steps: vec!["Flatten your back on a wall. ".into(), "Hold 5 seconds.".into()],
+        on: true,
+    });
+    file.save(s).unwrap();
+    drop(file);
+    let again = ConfigFile::open(path);
+    let list = &again.settings().exercises.list;
+    assert_eq!(list.len(), 9);
+    assert!(!list[0].on);
+    assert_eq!(list[8].name, "Pelvic tilt");
+    assert_eq!(list[8].steps[0], "Flatten your back on a wall.");
+    assert_eq!(again.error(), None);
+}
+
+#[test]
+fn save_refuses_turning_off_every_exercise() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = ConfigFile::open(dir.path().join("config.toml"));
+    let mut s = Settings::default();
+    for ex in &mut s.exercises.list {
+        ex.on = false;
+    }
+    assert_eq!(file.save(s), Err("keep at least 1 exercise on".into()));
+    assert_eq!(*file.settings(), Settings::default());
 }
