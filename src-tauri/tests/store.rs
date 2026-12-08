@@ -34,6 +34,24 @@ fn finishing_the_first_run_is_saved_at_once() {
 }
 
 #[test]
+fn delete_all_data_is_saved_at_once_and_keeps_the_first_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.json");
+    let mut store = Store::open(path.clone());
+    store.finish_first_run().unwrap();
+    store.record(day("2026-12-08"), Outcome::Taken).unwrap();
+    store
+        .answer_pain(day("2026-12-08"), PainAnswer::Score(6))
+        .unwrap();
+    store.delete_all_data().unwrap();
+    assert_eq!(store.today(day("2026-12-08")), DayStats::default());
+    drop(store);
+    let reopened = Store::open(path);
+    assert_eq!(reopened.today(day("2026-12-08")), DayStats::default());
+    assert!(reopened.first_run_done());
+}
+
+#[test]
 fn recorded_breaks_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.json");

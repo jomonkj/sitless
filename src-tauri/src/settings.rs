@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::config_file::ConfigFile;
+use crate::shortcuts::ShortcutErrors;
 
 const WINDOW_LABEL: &str = "settings";
 const SETTINGS_EVENT: &str = "settings-changed";
@@ -29,20 +30,20 @@ pub struct SettingsView {
     /// Why `config.toml` is not in use, with its line.
     error: Option<ConfigError>,
     path: String,
+    /// Shortcuts that could not be registered.
+    shortcut_errors: ShortcutErrors,
 }
 
-fn view(file: &ConfigFile) -> SettingsView {
+fn current_view(app: &AppHandle) -> SettingsView {
+    let shortcut_errors = crate::shortcuts::errors(app);
+    let file = app.state::<Mutex<ConfigFile>>();
+    let file = file.lock().expect("config lock");
     SettingsView {
         settings: file.settings().clone(),
         error: file.error().cloned(),
         path: file.path().display().to_string(),
+        shortcut_errors,
     }
-}
-
-fn current_view(app: &AppHandle) -> SettingsView {
-    let file = app.state::<Mutex<ConfigFile>>();
-    let file = file.lock().expect("config lock");
-    view(&file)
 }
 
 /// Send new settings to the engine and every open window.

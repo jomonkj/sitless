@@ -176,6 +176,13 @@ impl History {
         self.first_run_done = true;
     }
 
+    /// **Delete all data**: every day's breaks, sitting time and pain
+    /// answers go. Settings live in `config.toml` and are not touched;
+    /// the first-run screen stays finished.
+    pub fn delete_all_data(&mut self) {
+        self.days.clear();
+    }
+
     /// Count a finished break on `day`. A snoozed break comes back later,
     /// so it is not counted.
     pub fn record(&mut self, day: Day, outcome: Outcome) {

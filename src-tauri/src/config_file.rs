@@ -84,16 +84,27 @@ impl ConfigFile {
         Ok(())
     }
 
+    /// Save `settings` into the file as it is on disk now, so the user's
+    /// comments and layout stay (see [`settings::update`]). A missing or
+    /// unreadable file gets the commented default layout.
     fn write(&mut self, settings: &Settings) -> io::Result<()> {
-        let text = settings::encode(settings);
+        let current = std::fs::read_to_string(&self.path).unwrap_or_default();
+        let text = settings::update(&current, settings);
+        if text == current {
+            // Nothing changes on disk.
+            self.last_text = Some(text);
+            return Ok(());
+        }
         write_atomic(&self.path, text.as_bytes())?;
         self.last_text = Some(text);
         Ok(())
     }
 
-    /// Write the settings in use to `to`.
+    /// Write the settings in use to `to`, with the comments of the user's
+    /// own file.
     pub fn export(&self, to: &Path) -> io::Result<()> {
-        write_atomic(to, settings::encode(self.settings()).as_bytes())
+        let current = std::fs::read_to_string(&self.path).unwrap_or_default();
+        write_atomic(to, settings::update(&current, self.settings()).as_bytes())
     }
 
     /// Replace the settings with the ones in `from`, and save them. A bad

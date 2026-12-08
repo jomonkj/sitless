@@ -34,6 +34,23 @@ fn recording_outcomes_counts_them_per_day() {
 }
 
 #[test]
+fn deleting_all_data_removes_breaks_sitting_time_and_pain_but_not_the_first_run() {
+    let mut h = History::default();
+    h.mark_first_run_done();
+    h.record(day("2026-12-08"), Outcome::Taken);
+    h.record(day("2026-11-02"), Outcome::Skipped);
+    h.add_sitting(day("2026-12-08"), std::time::Duration::from_secs(600));
+    h.answer_pain(day("2026-12-08"), data::PainAnswer::Score(4));
+    h.delete_all_data();
+    assert_eq!(h.day(day("2026-12-08")), DayStats::default());
+    assert_eq!(h.day(day("2026-11-02")), DayStats::default());
+    assert!(h.first_run_done());
+    // The check-in is asked again after the next break.
+    h.record(day("2026-12-08"), Outcome::Taken);
+    assert!(h.should_ask_pain(day("2026-12-08")));
+}
+
+#[test]
 fn encoded_history_decodes_to_the_same_history() {
     let mut h = History::default();
     h.record(day("2026-12-08"), Outcome::Taken);
