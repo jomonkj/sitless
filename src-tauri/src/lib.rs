@@ -2,6 +2,7 @@
 //! feeds `Tick` into the engine once a second and applies its effects. All scheduling happens
 //! here in Rust; the webview only draws the view state it is sent.
 
+pub mod config_file;
 mod monitors;
 pub mod store;
 
