@@ -49,17 +49,18 @@ fn the_data_folder_is_created_when_missing() {
     let path = dir.path().join("not").join("yet").join("data.json");
     let mut store = Store::open(path.clone());
     store.record(day("2026-12-08"), Outcome::Taken).unwrap();
-    assert_eq!(
-        Store::open(path).today(day("2026-12-08")).breaks_taken,
-        1
-    );
+    assert_eq!(Store::open(path).today(day("2026-12-08")).breaks_taken, 1);
 }
 
 #[test]
 fn an_old_unversioned_file_is_migrated_and_rewritten_at_the_current_version() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.json");
-    fs::write(&path, r#"{ "days": { "2026-12-08": { "breaks_taken": 4 } } }"#).unwrap();
+    fs::write(
+        &path,
+        r#"{ "days": { "2026-12-08": { "breaks_taken": 4 } } }"#,
+    )
+    .unwrap();
     let mut store = Store::open(path.clone());
     assert_eq!(store.today(day("2026-12-08")).breaks_taken, 4);
     store.record(day("2026-12-08"), Outcome::Taken).unwrap();

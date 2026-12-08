@@ -8,7 +8,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
+use sitless_core::data::{Day, DayStats};
 use sitless_core::{Clock, Config, Effect, Event, State, SystemClock, step};
+use store::Store;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
@@ -71,9 +73,33 @@ fn config_from_env() -> Config {
     }
 }
 
+/// Today's date in the local time zone.
+fn local_today() -> Day {
+    let d = jiff::ZonedDateTime::now().date();
+    Day::new(d.year() as u16, d.month() as u8, d.day() as u8).expect("jiff gives valid dates")
+}
+
+/// Where `data.json` lives: the app data folder, or `SITLESS_DATA_DIR`
+/// (for trying the app without touching real data).
+fn data_path(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
+    let dir = match std::env::var_os("SITLESS_DATA_DIR") {
+        Some(dir) => dir.into(),
+        None => app.path().app_data_dir()?,
+    };
+    Ok(dir.join(store::FILE_NAME))
+}
+
+fn today_label(stats: DayStats) -> String {
+    format!(
+        "Today: {} taken, {} skipped",
+        stats.breaks_taken, stats.breaks_skipped
+    )
+}
+
 struct Tray {
     icon: TrayIcon,
     status: MenuItem<tauri::Wry>,
+    today: MenuItem<tauri::Wry>,
 }
 
 impl Tray {
@@ -86,6 +112,12 @@ impl Tray {
         let _ = self.icon.set_title(Some(&title));
         let _ = self.icon.set_tooltip(Some(&status));
         let _ = self.status.set_text(&status);
+    }
+
+    fn show_today(&self, stats: DayStats) {
+        let label = today_label(stats);
+        eprintln!("sitless: tray {label}");
+        let _ = self.today.set_text(label);
     }
 }
 
@@ -126,11 +158,22 @@ fn close_pause_window(app: &AppHandle) -> tauri::Result<()> {
     }
 }
 
+fn record(app: &AppHandle, outcome: sitless_core::Outcome) {
+    let store = app.state::<Mutex<Store>>();
+    let mut store = store.lock().expect("store lock");
+    if let Err(e) = store.record(local_today(), outcome) {
+        eprintln!("sitless: could not save break history: {e}");
+    }
+}
+
 fn apply(app: &AppHandle, effect: &Effect) {
     eprintln!("sitless: {effect:?}");
     let result = match effect {
         Effect::StartBreak { .. } => open_pause_window(app),
-        Effect::EndBreak { .. } => close_pause_window(app),
+        Effect::EndBreak { outcome } => {
+            record(app, *outcome);
+            close_pause_window(app)
+        }
     };
     if let Err(e) = result {
         eprintln!("sitless: could not apply {effect:?}: {e}");
@@ -143,6 +186,7 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_view = None;
+        let mut last_today = None;
         loop {
             interval.tick().await;
             let (effects, view) = {
@@ -152,6 +196,16 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
             };
             for effect in &effects {
                 apply(&app, effect);
+            }
+            // Refresh after a break is recorded and when the day changes.
+            let today = {
+                let store = app.state::<Mutex<Store>>();
+                let store = store.lock().expect("store lock");
+                store.today(local_today())
+            };
+            if last_today != Some(today) {
+                tray.show_today(today);
+                last_today = Some(today);
             }
             if last_view.as_ref() != Some(&view) {
                 if last_view.as_ref().map(|v: &ViewState| v.minutes_to_break)
@@ -168,9 +222,16 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
+    let today = MenuItem::with_id(
+        app,
+        "today",
+        today_label(DayStats::default()),
+        false,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
-    let menu = Menu::with_items(app, &[&status, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&status, &today, &separator, &quit])?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Sitless")
         .menu(&menu)
@@ -179,7 +240,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         builder = builder.icon(icon.clone());
     }
     let icon = builder.build(app)?;
-    Ok(Tray { icon, status })
+    Ok(Tray {
+        icon,
+        status,
+        today,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -190,6 +255,13 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let path = data_path(app.handle())?;
+            let store = Store::open(path.clone());
+            match store.problem() {
+                Some(problem) => eprintln!("sitless: {}: {problem}", path.display()),
+                None => eprintln!("sitless: break history in {}", path.display()),
+            }
+            app.manage(Mutex::new(store));
             let tray = build_tray(app)?;
             spawn_scheduler(app.handle().clone(), tray);
             Ok(())
