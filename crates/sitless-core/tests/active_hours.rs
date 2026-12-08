@@ -124,11 +124,7 @@ fn a_break_in_progress_at_end_time_runs_to_its_end() {
     let effects = run.run(30 * MIN);
     assert_eq!(starts(&effects), 1, "16:59");
     let effects = run.run(2 * MIN);
-    assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::EndBreak { .. }))
-    );
+    assert!(effects.iter().any(|e| matches!(e, Effect::EndBreak { .. })));
     assert!(run.state.is_quiet());
 }
 

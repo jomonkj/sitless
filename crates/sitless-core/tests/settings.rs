@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use sitless_core::{ActiveHours, Config, LongBreak};
 use sitless_core::settings::{Settings, encode, parse};
+use sitless_core::{ActiveHours, Config, LongBreak};
 
 #[test]
 fn an_empty_file_gives_the_defaults() {
@@ -154,7 +154,8 @@ fn long_breaks_default_to_ten_minutes_after_four_short_breaks() {
 
 #[test]
 fn long_break_keys_use_the_settings_names() {
-    let s = parse("[breaks]\nlong_breaks = false\nlong_break_after = 6\nlong_break_time = 15\n").unwrap();
+    let s = parse("[breaks]\nlong_breaks = false\nlong_break_after = 6\nlong_break_time = 15\n")
+        .unwrap();
     assert!(!s.breaks.long_breaks);
     assert_eq!(s.breaks.long_break_after, 6);
     assert_eq!(s.breaks.long_break_time, 15);
@@ -201,7 +202,10 @@ fn a_bad_time_names_its_line() {
         "start_time must be a time from 00:00 to 23:59, like \"08:00\", not \"8 am\""
     );
     for bad in ["24:00", "12:60", "-1:00", "7"] {
-        assert!(parse(&format!("active_hours.start_time = \"{bad}\"")).is_err(), "{bad}");
+        assert!(
+            parse(&format!("active_hours.start_time = \"{bad}\"")).is_err(),
+            "{bad}"
+        );
     }
     let e = parse("active_hours.end_time = \"00:00\"").unwrap_err();
     assert_eq!(
@@ -216,7 +220,10 @@ fn a_bad_time_names_its_line() {
 fn end_time_must_be_after_start_time() {
     let e = parse("[active_hours]\nstart_time = \"18:00\"\nend_time = \"09:00\"\n").unwrap_err();
     assert_eq!(e.line, Some(3));
-    assert_eq!(e.message, "end_time must be later than start_time (18:00), not 09:00");
+    assert_eq!(
+        e.message,
+        "end_time must be later than start_time (18:00), not 09:00"
+    );
 }
 
 #[test]

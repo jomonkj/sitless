@@ -123,7 +123,10 @@ pub enum BreakKind {
 pub enum Effect {
     /// Show the notice that a break with `BUILTIN_EXERCISES[exercise]`
     /// starts in `starts_in`.
-    ShowWarning { starts_in: Duration, exercise: usize },
+    ShowWarning {
+        starts_in: Duration,
+        exercise: usize,
+    },
     /// Hide the warning notice.
     HideWarning,
     /// Open the pause windows, count down `duration` and show
@@ -581,7 +584,13 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
                 };
                 let starts_in = break_due.saturating_since(now);
                 let exercise = state.next_exercise;
-                (next, vec![Effect::ShowWarning { starts_in, exercise }])
+                (
+                    next,
+                    vec![Effect::ShowWarning {
+                        starts_in,
+                        exercise,
+                    }],
+                )
             }
             _ => (*state, Vec::new()),
         },

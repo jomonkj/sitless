@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use sitless_core::{
-    BreakKind, Clock, Config, Effect, Event, FakeClock, LongBreak, Outcome, State, UserAction,
-    step,
+    BreakKind, Clock, Config, Effect, Event, FakeClock, LongBreak, Outcome, State, UserAction, step,
 };
 
 fn arb_config() -> impl Strategy<Value = Config> {

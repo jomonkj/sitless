@@ -172,7 +172,13 @@ fn check_hours(
     spans: (Option<Range<usize>>, Option<Range<usize>>),
 ) -> Result<(), ConfigError> {
     if start >= DAY_MINUTES {
-        let message = time_message("start_time", 0, DAY_MINUTES - 1, "08:00", &format_time(start));
+        let message = time_message(
+            "start_time",
+            0,
+            DAY_MINUTES - 1,
+            "08:00",
+            &format_time(start),
+        );
         return Err(error_at(src, spans.0, message));
     }
     if !(1..=DAY_MINUTES).contains(&end) {

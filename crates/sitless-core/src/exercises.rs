@@ -107,6 +107,8 @@ pub const WALKING_BREAK: Exercise = Exercise {
 pub fn exercise_for(kind: BreakKind, index: usize) -> &'static Exercise {
     match kind {
         BreakKind::Long => &WALKING_BREAK,
-        BreakKind::Short => BUILTIN_EXERCISES.get(index).unwrap_or(&BUILTIN_EXERCISES[0]),
+        BreakKind::Short => BUILTIN_EXERCISES
+            .get(index)
+            .unwrap_or(&BUILTIN_EXERCISES[0]),
     }
 }

@@ -55,7 +55,9 @@ fn a_long_walking_break_follows_four_taken_short_breaks() {
     let long = (BreakKind::Long, secs(10 * MIN));
     assert_eq!(
         kinds,
-        vec![short, short, short, short, long, short, short, short, short, long]
+        vec![
+            short, short, short, short, long, short, short, short, short, long
+        ]
     );
 }
 
@@ -166,7 +168,12 @@ fn turning_long_breaks_off_keeps_every_break_short() {
     let mut state = State::new(config(1), clock.now());
     let (s, _, d) = sit_until_break(&clock, state);
     state = finish_break(&clock, s, d);
-    let state = step(&state, &Event::ConfigChanged(Config::default()), clock.now()).0;
+    let state = step(
+        &state,
+        &Event::ConfigChanged(Config::default()),
+        clock.now(),
+    )
+    .0;
     let (_, kind, _) = sit_until_break(&clock, state);
     assert_eq!(kind, BreakKind::Short);
 }
