@@ -70,3 +70,33 @@ fn an_added_app_matches_by_name_ignoring_case_or_by_bundle_id() {
     ));
     assert!(!is_meeting_app(&apps, "Webexx", None));
 }
+
+#[test]
+fn default_apps_match_their_windows_program_names() {
+    // The Windows adapter reports the program file name without `.exe`.
+    let apps = defaults();
+    for name in ["Zoom", "ms-teams", "Teams", "slack"] {
+        assert!(is_meeting_app(&apps, name, None), "{name}");
+    }
+    for name in ["chrome", "msedge", "explorer", "Code"] {
+        assert!(!is_meeting_app(&apps, name, None), "{name}");
+    }
+}
+
+#[test]
+fn default_apps_match_their_linux_window_classes() {
+    // The Linux adapter reports the X11 `WM_CLASS` class as the name and
+    // the instance as the id.
+    let apps = defaults();
+    for (class, instance) in [
+        ("zoom", "zoom"),
+        ("teams-for-linux", "teams-for-linux"),
+        ("Slack", "slack"),
+        // Google Meet installed as an app from Chrome.
+        ("Google-chrome", "crx_kjgfgldnnfoeklkmfkjfagphfepbbdan"),
+    ] {
+        assert!(is_meeting_app(&apps, class, Some(instance)), "{class}");
+    }
+    assert!(!is_meeting_app(&apps, "Google-chrome", Some("google-chrome")));
+    assert!(!is_meeting_app(&apps, "firefox", Some("Navigator")));
+}

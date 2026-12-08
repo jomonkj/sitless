@@ -39,13 +39,19 @@ const KNOWN: [Known; 5] = [
             "Microsoft Teams",
             "Microsoft Teams classic",
             "Microsoft Teams (work or school)",
+            // Windows program names (new and classic Teams).
+            "ms-teams",
+            "Teams",
+            // The community Linux client's window class.
+            "teams-for-linux",
         ],
         bundle_ids: &["com.microsoft.teams2", "com.microsoft.teams"],
     },
     Known {
         entry: "Google Meet",
         names: &["Google Meet", "Meet"],
-        bundle_ids: &[],
+        // The Chrome app's X11 window instance on Linux.
+        bundle_ids: &["crx_kjgfgldnnfoeklkmfkjfagphfepbbdan"],
     },
     Known {
         entry: "FaceTime",
