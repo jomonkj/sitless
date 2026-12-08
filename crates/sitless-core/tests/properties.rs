@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use proptest::prelude::*;
-use sitless_core::{Clock, Config, Effect, Event, FakeClock, State, step};
+use sitless_core::{Clock, Config, Effect, Event, FakeClock, Outcome, State, UserAction, step};
 
 fn arb_config() -> impl Strategy<Value = Config> {
     (1u64..=120 * 60, 1u64..=30 * 60).prop_map(|(sit, brk)| Config {
@@ -25,6 +25,28 @@ fn arb_gaps() -> impl Strategy<Value = Vec<u64>> {
         ],
         0..500,
     )
+}
+
+/// A run of inputs: a gap in milliseconds, then either a tick or a user
+/// action, in any order the user might press things.
+fn arb_inputs() -> impl Strategy<Value = Vec<(u64, Event)>> {
+    let action = prop_oneof![
+        Just(UserAction::DismissWarning),
+        Just(UserAction::TakeBreakNow),
+        Just(UserAction::Snooze),
+        Just(UserAction::Skip),
+        Just(UserAction::Pause),
+        Just(UserAction::Resume),
+    ];
+    let event = prop_oneof![
+        4 => Just(Event::Tick),
+        3 => action.prop_map(Event::User),
+    ];
+    let gap = prop_oneof![
+        6 => 0u64..2000,
+        1 => 0u64..2 * 60 * 60 * 1000,
+    ];
+    prop::collection::vec((gap, event), 0..400)
 }
 
 proptest! {
@@ -63,6 +85,88 @@ proptest! {
             }
             prop_assert_eq!(next.break_seconds_left(clock.now()).is_some(), active == 1);
             prop_assert_eq!(next.minutes_to_break(clock.now()).is_some(), active == 0);
+            state = next;
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn snooze_succeeds_at_most_once_per_break(config in arb_config(), inputs in arb_inputs()) {
+        let clock = FakeClock::new();
+        let mut state = State::new(config, clock.now());
+        let mut snoozes = 0;
+        for (gap, event) in inputs {
+            clock.advance(Duration::from_millis(gap));
+            let (next, effects) = step(&state, &event, clock.now());
+            for effect in &effects {
+                match effect {
+                    Effect::EndBreak { outcome: Outcome::Snoozed } => {
+                        prop_assert_eq!(event, Event::User(UserAction::Snooze));
+                        snoozes += 1;
+                        prop_assert!(snoozes <= 1, "break snoozed {} times", snoozes);
+                    }
+                    // Taken or skipped: the next break is a new one.
+                    Effect::EndBreak { .. } => snoozes = 0,
+                    _ => {}
+                }
+            }
+            // A pause gives up the coming break.
+            if next.is_paused() {
+                snoozes = 0;
+            }
+            prop_assert_eq!(next.snooze_used(), snoozes == 1);
+            state = next;
+        }
+    }
+
+    #[test]
+    fn a_skip_needs_two_presses_in_the_same_break(config in arb_config(), inputs in arb_inputs()) {
+        let clock = FakeClock::new();
+        let mut state = State::new(config, clock.now());
+        let mut presses = 0;
+        for (gap, event) in inputs {
+            clock.advance(Duration::from_millis(gap));
+            let on_break = state.break_seconds_left(clock.now()).is_some();
+            if on_break && event == Event::User(UserAction::Skip) {
+                presses += 1;
+            }
+            let (next, effects) = step(&state, &event, clock.now());
+            for effect in &effects {
+                match effect {
+                    Effect::EndBreak { outcome: Outcome::Skipped } => {
+                        prop_assert_eq!(presses, 2, "skipped after {} presses", presses);
+                        presses = 0;
+                    }
+                    Effect::EndBreak { .. } | Effect::StartBreak { .. } => presses = 0,
+                    _ => {}
+                }
+            }
+            prop_assert_eq!(next.skip_armed(), presses == 1);
+            state = next;
+        }
+    }
+
+    #[test]
+    fn at_most_one_break_active_whatever_the_user_presses(
+        config in arb_config(),
+        inputs in arb_inputs(),
+    ) {
+        let clock = FakeClock::new();
+        let mut state = State::new(config, clock.now());
+        let mut active = 0i32;
+        for (gap, event) in inputs {
+            clock.advance(Duration::from_millis(gap));
+            let (next, effects) = step(&state, &event, clock.now());
+            for effect in &effects {
+                match effect {
+                    Effect::StartBreak { .. } => active += 1,
+                    Effect::EndBreak { .. } => active -= 1,
+                    _ => {}
+                }
+                prop_assert!((0..=1).contains(&active), "{active} breaks active");
+            }
+            prop_assert_eq!(next.break_seconds_left(clock.now()).is_some(), active == 1);
             state = next;
         }
     }
