@@ -17,6 +17,8 @@ pub struct Config {
     pub short_break: Duration,
     /// How long before a break the warning appears; `None` turns it off.
     pub warning: Option<Duration>,
+    /// How far **Snooze** pushes a break back.
+    pub snooze: Duration,
 }
 
 impl Default for Config {
@@ -25,6 +27,7 @@ impl Default for Config {
             sitting: Duration::from_secs(30 * 60),
             short_break: Duration::from_secs(2 * 60),
             warning: Some(Duration::from_secs(60)),
+            snooze: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -45,6 +48,8 @@ pub enum UserAction {
     DismissWarning,
     /// Tray item, shortcut or **Start now**: start a break at once.
     TakeBreakNow,
+    /// Push the current break back by `Config::snooze`. Once per break.
+    Snooze,
 }
 
 /// Sounds the shell can play.
@@ -80,6 +85,8 @@ pub enum Effect {
 pub enum Outcome {
     /// The break ran to 0:00.
     Taken,
+    /// Pushed back by a snooze; the same break comes back later.
+    Snoozed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +100,8 @@ enum Phase {
 pub struct State {
     config: Config,
     phase: Phase,
+    /// The current break has been snoozed once already.
+    snooze_used: bool,
 }
 
 impl State {
@@ -100,6 +109,7 @@ impl State {
         Self {
             config,
             phase: sitting_from(&config, now),
+            snooze_used: false,
         }
     }
 
@@ -111,6 +121,11 @@ impl State {
             }
             Phase::OnBreak { .. } => None,
         }
+    }
+
+    /// The coming or current break was already snoozed, so **Snooze** is spent.
+    pub fn snooze_used(&self) -> bool {
+        self.snooze_used
     }
 
     /// Whole seconds (rounded up) left in the current break, or `None` while sitting.
@@ -134,6 +149,17 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
         Event::User(UserAction::TakeBreakNow) => match state.phase {
             Phase::Sitting { .. } => begin_break(state, now),
             Phase::OnBreak { .. } => (*state, Vec::new()),
+        },
+        Event::User(UserAction::Snooze) => match state.phase {
+            Phase::OnBreak { .. } if !state.snooze_used => {
+                let (mut next, effects) = end_break(state, now, Outcome::Snoozed);
+                next.phase = Phase::Sitting {
+                    break_due: now + state.config.snooze,
+                    warned: false,
+                };
+                (next, effects)
+            }
+            _ => (*state, Vec::new()),
         },
     }
 }
@@ -187,6 +213,8 @@ fn begin_break(state: &State, now: Mono) -> (State, Vec<Effect>) {
 fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.phase = sitting_from(&state.config, now);
+    // A snoozed break comes back as the same break; any other end starts a new one.
+    next.snooze_used = outcome == Outcome::Snoozed;
     (next, vec![Effect::EndBreak { outcome }])
 }
 

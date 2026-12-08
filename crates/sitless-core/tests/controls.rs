@@ -130,6 +130,69 @@ fn take_a_break_now_during_a_break_does_nothing() {
     assert_eq!(next.break_seconds_left(clock.now()), Some(90));
 }
 
+/// A state 10 s into a short break.
+fn on_break(clock: &FakeClock) -> State {
+    let state = State::new(Config::default(), clock.now());
+    let (state, _) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    clock.advance(secs(10));
+    state
+}
+
+#[test]
+fn snooze_closes_the_break_and_brings_it_back_in_5_minutes() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    assert!(!state.snooze_used());
+    let (state, effects) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert_eq!(
+        effects,
+        vec![Effect::EndBreak {
+            outcome: Outcome::Snoozed
+        }]
+    );
+    assert_eq!(state.minutes_to_break(clock.now()), Some(5));
+    assert!(state.snooze_used());
+    let (state, _) = tick_after(&clock, &state, secs(5 * MIN - 1));
+    assert_eq!(state.break_seconds_left(clock.now()), None);
+    let (state, effects) = tick_after(&clock, &state, secs(1));
+    assert!(effects.contains(&Effect::PlaySound(Sound::BreakStart)));
+    assert!(state.snooze_used(), "the snoozed break shows snooze as used");
+}
+
+#[test]
+fn snooze_works_only_once_per_break() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    let (state, _) = step(&state, &user(UserAction::Snooze), clock.now());
+    let (state, _) = tick_after(&clock, &state, secs(5 * MIN));
+    let (next, effects) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(next, state);
+}
+
+#[test]
+fn the_next_break_can_be_snoozed_again() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    let (state, _) = step(&state, &user(UserAction::Snooze), clock.now());
+    let (state, _) = tick_after(&clock, &state, secs(5 * MIN));
+    let (state, _) = tick_after(&clock, &state, secs(2 * MIN));
+    assert!(!state.snooze_used());
+    let (state, _) = tick_after(&clock, &state, secs(30 * MIN));
+    let (_, effects) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert!(effects.contains(&Effect::EndBreak {
+        outcome: Outcome::Snoozed
+    }));
+}
+
+#[test]
+fn snooze_while_sitting_does_nothing() {
+    let (clock, state) = start();
+    let (next, effects) = step(&state, &user(UserAction::Snooze), clock.now());
+    assert!(effects.is_empty());
+    assert_eq!(next, state);
+}
+
 #[test]
 fn warning_can_be_turned_off() {
     let clock = FakeClock::new();
