@@ -1,7 +1,7 @@
 //! Fuzzing `config.toml`: any input, no panic, the last good settings stay.
 
 use proptest::prelude::*;
-use sitless_core::settings::{ActiveSettings, Reload, Settings, encode, parse};
+use sitless_core::settings::{ActiveSettings, Reload, Settings, Theme, encode, parse, update};
 
 /// A meeting list as the parser keeps it: trimmed, not blank, no name
 /// twice (case ignored), at most 50 names of at most 80 characters.
@@ -18,13 +18,34 @@ fn arb_apps() -> impl Strategy<Value = Vec<String>> {
     })
 }
 
+/// A valid shortcut: one or more modifiers and one key.
+fn arb_shortcut() -> impl Strategy<Value = String> {
+    (
+        prop::sample::subsequence(vec!["CmdOrCtrl", "Ctrl", "Alt", "Shift", "Super"], 1..=3),
+        prop_oneof!["[A-Z0-9]", (1u8..=24).prop_map(|n| format!("F{n}"))],
+    )
+        .prop_map(|(mods, key)| format!("{}+{key}", mods.join("+")))
+}
+
+fn arb_sound_and_keys() -> impl Strategy<Value = (bool, u32, String, String, Theme)> {
+    (
+        any::<bool>(),
+        0u32..=100,
+        arb_shortcut(),
+        arb_shortcut(),
+        prop_oneof![Just(Theme::System), Just(Theme::Light), Just(Theme::Dark)],
+    )
+        .prop_filter("two different shortcuts", |(_, _, a, b, _)| a != b)
+}
+
 fn arb_settings() -> impl Strategy<Value = Settings> {
     (
         (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>()),
         any::<bool>(),
         arb_apps(),
+        arb_sound_and_keys(),
     )
-        .prop_map(|((sit, brk, idle, upd), wait, apps)| {
+        .prop_map(|((sit, brk, idle, upd), wait, apps, (sound, volume, take, pause, theme))| {
             let mut s = Settings::default();
             s.breaks.sitting_time = sit * 5;
             s.breaks.break_time = brk;
@@ -32,8 +53,29 @@ fn arb_settings() -> impl Strategy<Value = Settings> {
             s.general.check_for_updates = upd;
             s.meetings.wait_during_fullscreen = wait;
             s.meetings.apps = apps;
+            s.sound_and_keys.sound = sound;
+            s.sound_and_keys.volume = volume;
+            s.sound_and_keys.take_break_shortcut = take;
+            s.sound_and_keys.pause_shortcut = pause;
+            s.general.theme = theme;
             s
         })
+}
+
+/// `encode(s)` with comments of the user's between its lines.
+fn arb_commented_file() -> impl Strategy<Value = (String, Vec<String>)> {
+    (arb_settings(), prop::collection::vec(any::<prop::sample::Index>(), 1..5)).prop_map(
+        |(s, at)| {
+            let mut lines: Vec<String> = encode(&s).lines().map(String::from).collect();
+            let mut mine = Vec::new();
+            for (n, i) in at.into_iter().enumerate() {
+                let comment = format!("# my note {n}");
+                lines.insert(i.index(lines.len() + 1), comment.clone());
+                mine.push(comment);
+            }
+            (lines.join("\n") + "\n", mine)
+        },
+    )
 }
 
 /// A valid file with some bytes deleted, replaced or inserted: closer to
@@ -86,6 +128,25 @@ proptest! {
     #[test]
     fn encode_then_parse_is_identity(s in arb_settings()) {
         prop_assert_eq!(parse(&encode(&s)), Ok(s));
+    }
+
+    #[test]
+    fn a_save_writes_the_new_settings_and_keeps_the_users_comments(
+        (file, mine) in arb_commented_file(),
+        to in arb_settings(),
+    ) {
+        let text = update(&file, &to);
+        prop_assert_eq!(parse(&text), Ok(to.clone()));
+        for comment in &mine {
+            prop_assert!(text.contains(comment.as_str()), "lost {comment}:\n{text}");
+        }
+        // Saving the same settings again changes nothing.
+        prop_assert_eq!(update(&text, &to), text);
+    }
+
+    #[test]
+    fn a_save_into_any_text_gives_a_file_that_loads(src in arb_input(), to in arb_settings()) {
+        prop_assert_eq!(parse(&update(&src, &to)), Ok(to));
     }
 
     #[test]
