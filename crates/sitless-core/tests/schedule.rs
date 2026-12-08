@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use sitless_core::{BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, step};
+use sitless_core::{
+    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, step,
+};
 
 const MIN: u64 = 60;
 
