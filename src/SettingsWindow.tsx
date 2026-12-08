@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCloseOnEscape } from "./closeOnEscape";
 import {
   BREAK_TIME,
   DAY_LABELS,
@@ -311,7 +312,10 @@ function ExerciseForm(props: {
       aria-label={adding ? "Add your own exercise" : `Edit ${start.name}`}
       onSubmit={submit}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onCancel();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        }
       }}
     >
       <label className="field">
@@ -589,7 +593,10 @@ function MeetingsSection({ s, update }: { s: Settings; update: (s: Settings) => 
                   setError("");
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") close();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    close();
+                  }
                 }}
               />
               <button type="submit" className="secondary">
@@ -898,6 +905,7 @@ export default function SettingsWindow() {
   const [tab, setTab] = useState<Tab>("breaks");
   const [message, setMessage] = useState("");
   const timer = useRef<number | undefined>(undefined);
+  useCloseOnEscape();
 
   const toast = (msg: string) => {
     window.clearTimeout(timer.current);

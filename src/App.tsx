@@ -113,10 +113,10 @@ function WarningScreen() {
   const view = useViewState();
   const left = view?.secondsToBreak ?? null;
   return (
-    <main className="warning" role="alertdialog" aria-labelledby="warning-title">
-      <p id="warning-title" className="warning-title">
+    <main className="warning" aria-labelledby="warning-title">
+      <h1 id="warning-title" className="warning-title">
         Break in {left === null ? "" : formatCountdown(left)}
-      </p>
+      </h1>
       <p className="warning-next">
         Next: <strong>{view?.nextExercise ?? ""}</strong>
       </p>

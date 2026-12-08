@@ -11,7 +11,7 @@ export default defineConfig(() => ({
 
   // Agent worktrees under .claude/ hold their own copies of the tests.
   test: {
-    exclude: [...configDefaults.exclude, ".claude/**"],
+    exclude: [...configDefaults.exclude, ".claude/**", "e2e/**"],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

@@ -62,6 +62,24 @@ jobs:
       - name: Engine coverage
         run: cargo llvm-cov -p sitless-core --fail-under-lines 90
 
+  a11y:
+    # axe-core, keyboard, reduced motion and 200% zoom on every window, in
+    # Chromium with Tauri calls mocked (e2e/a11y).
+    name: accessibility (axe-core, Playwright)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+
+      - name: Accessibility tests
+        run: bun run test:a11y
+
   smoke:
     # The whole app under WebDriver: it starts and the pause screen opens.
     # macOS has no WKWebView driver, so this runs on Linux only.

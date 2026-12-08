@@ -447,6 +447,8 @@ fn open_pause_windows(app: &AppHandle, layout: Layout) -> tauri::Result<()> {
             WebviewUrl::App(url.into()),
         )
         .title("Sitless break")
+        // Cmd/Ctrl + and - zoom the page, for large text.
+        .zoom_hotkeys_enabled(true)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)

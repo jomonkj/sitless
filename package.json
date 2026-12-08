@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:a11y": "playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -16,6 +17,8 @@
     "@tauri-apps/api": "^2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14",
+    "@playwright/test": "1.64.0",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",

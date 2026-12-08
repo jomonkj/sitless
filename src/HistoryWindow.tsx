@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useCloseOnEscape } from "./closeOnEscape";
 import { type DayRecord, SITTING_GOAL_HOURS, chartData, summarize } from "./history";
 
 type Range = 7 | 30;
@@ -106,6 +107,7 @@ function Charts({ days }: { days: DayRecord[] }) {
 export default function HistoryWindow() {
   const [range, setRange] = useState<Range>(7);
   const { days, error } = useHistory(range);
+  useCloseOnEscape();
   const empty = days?.every((d) => d.sittingSecs === 0 && d.breaksTaken + d.breaksSkipped === 0 && d.pain === null);
   return (
     <main className="sheet history">

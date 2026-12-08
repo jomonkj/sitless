@@ -65,6 +65,8 @@ fn open_pain_window(app: &AppHandle) -> tauri::Result<()> {
         WebviewUrl::App("index.html#/pain".into()),
     )
     .title("Sitless daily check-in")
+    // Cmd/Ctrl + and - zoom the page, for large text.
+    .zoom_hotkeys_enabled(true)
     .inner_size(640.0, 340.0)
     .resizable(false)
     .minimizable(false)
@@ -155,6 +157,8 @@ pub fn open_history(app: &AppHandle) -> tauri::Result<()> {
         WebviewUrl::App("index.html#/history".into()),
     )
     .title("Sitless History")
+    // Cmd/Ctrl + and - zoom the page, for large text.
+    .zoom_hotkeys_enabled(true)
     .inner_size(960.0, 760.0)
     .min_inner_size(520.0, 480.0)
     .center()
