@@ -8,7 +8,7 @@ mod clock;
 
 use std::time::Duration;
 
-pub use clock::{Clock, FakeClock, Mono, SystemClock};
+pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +83,9 @@ pub struct State {
     config: Config,
     phase: Phase,
     breaks_since_long_break: u32,
+    /// Local day of the last step that carried wall time.
+    today: Option<i64>,
+    breaks_taken_today: u32,
 }
 
 impl State {
@@ -93,7 +96,14 @@ impl State {
                 break_due: now + config.sitting,
             },
             breaks_since_long_break: 0,
+            today: None,
+            breaks_taken_today: 0,
         }
+    }
+
+    /// Breaks taken since local midnight.
+    pub fn breaks_taken_today(&self) -> u32 {
+        self.breaks_taken_today
     }
 
     /// Short breaks taken since the last long break. Idle resets do not count.
@@ -129,9 +139,23 @@ impl State {
 }
 
 impl State {
+    /// Starts a new local day when the date differs from the last one seen,
+    /// in either direction (midnight, a time-zone change, a clock change).
+    fn on_day(&self, wall: Option<Wall>) -> State {
+        let mut next = *self;
+        if let Some(day) = wall.map(Wall::local_day)
+            && self.today != Some(day)
+        {
+            next.today = Some(day);
+            next.breaks_taken_today = 0;
+        }
+        next
+    }
+
     /// Records a taken break and returns the effect that ends it.
     fn break_taken(&mut self) -> Effect {
         self.breaks_since_long_break += 1;
+        self.breaks_taken_today += 1;
         Effect::EndBreak {
             outcome: Outcome::Taken,
         }
@@ -143,7 +167,13 @@ fn ceil_secs(d: Duration) -> u64 {
 }
 
 /// The reducer: next state and effects for `event` at time `now`.
-pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
+///
+/// `now` is a [`Mono`] or a [`Now`] that also carries wall time. Wall time
+/// only decides the local day; every duration uses `now.mono`.
+pub fn step(state: &State, event: &Event, now: impl Into<Now>) -> (State, Vec<Effect>) {
+    let now = now.into();
+    let state = &state.on_day(now.wall);
+    let now = now.mono;
     match event {
         Event::Tick => tick(state, now),
         Event::IdleFor(idle) => idle_for(state, *idle, now),
