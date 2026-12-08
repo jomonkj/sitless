@@ -7,6 +7,7 @@
 mod clock;
 pub mod data;
 mod exercises;
+pub mod meetings;
 mod platform;
 pub mod settings;
 pub mod update;
@@ -15,7 +16,7 @@ use std::time::Duration;
 
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
 pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
-pub use platform::{FakePlatform, Platform, SystemEvent, tick_events};
+pub use platform::{FakePlatform, FrontApp, Platform, SystemEvent, tick_events};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
