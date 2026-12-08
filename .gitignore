@@ -6,3 +6,6 @@ target/
 .env
 .env.*
 .claude/settings.local.json
+.claude/worktrees/
+src-tauri/gen/schemas
+lcov.info

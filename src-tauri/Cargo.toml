@@ -1,0 +1,20 @@
+[package]
+name = "sitless"
+description = "Sitless: a tray app that reminds you to stand up and move"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "sitless_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+sitless-core = { path = "../crates/sitless-core" }
+tokio = { version = "1", features = ["time"] }
