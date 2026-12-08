@@ -17,7 +17,9 @@ use std::time::Duration;
 
 pub use active_hours::{ActiveHours, DAY_MINUTES};
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
-pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE, WALKING_BREAK, exercise_for};
+pub use exercises::{
+    BUILTIN_EXERCISES, Exercise, Rotation, SAFETY_LINE, WALKING_BREAK, exercise_for,
+};
 pub use platform::{FakePlatform, FrontApp, Platform, SystemEvent, tick_events};
 
 /// Schedule settings.
@@ -35,6 +37,8 @@ pub struct Config {
     pub pause: Duration,
     /// A full-screen app in front holds a due break, like a meeting app.
     pub wait_fullscreen: bool,
+    /// Which exercises breaks use, in turn.
+    pub exercises: Rotation,
     /// A longer break after some short ones; `None` turns long breaks off.
     pub long_break: Option<LongBreak>,
     /// When reminders run. Needs wall time; steps without it always run.
@@ -62,6 +66,7 @@ impl Default for Config {
             long_break: None,
             active_hours: ActiveHours::ALWAYS,
             wait_fullscreen: true,
+            exercises: Rotation::default(),
         }
     }
 }
@@ -131,16 +136,17 @@ pub enum BreakKind {
 /// Work the shell must do after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Show the notice that a break with `BUILTIN_EXERCISES[exercise]`
-    /// starts in `starts_in`.
+    /// Show the notice that a break with exercise `exercise` (an index
+    /// into the settings' exercise list) starts in `starts_in`.
     ShowWarning {
         starts_in: Duration,
         exercise: usize,
     },
     /// Hide the warning notice.
     HideWarning,
-    /// Open the pause windows, count down `duration` and show
-    /// `BUILTIN_EXERCISES[exercise]` on the main monitor.
+    /// Open the pause windows, count down `duration` and show exercise
+    /// `exercise` (an index into the settings' exercise list) on the main
+    /// monitor.
     StartBreak {
         kind: BreakKind,
         duration: Duration,
@@ -198,7 +204,7 @@ pub struct State {
     phase: Phase,
     /// The current break has been snoozed once already.
     snooze_used: bool,
-    /// Index into `BUILTIN_EXERCISES` for the next break.
+    /// Index into the exercise list for the next break; always one that is on.
     next_exercise: usize,
     breaks_since_long_break: u32,
     /// Local day of the last step that carried wall time.
@@ -216,7 +222,7 @@ impl State {
             config,
             phase: sitting_from(&config, now),
             snooze_used: false,
-            next_exercise: 0,
+            next_exercise: config.exercises.first_from(0),
             breaks_since_long_break: 0,
             today: None,
             breaks_taken_today: 0,
@@ -239,7 +245,7 @@ impl State {
         !matches!(self.phase, Phase::NotStarted)
     }
 
-    /// Index into `BUILTIN_EXERCISES` of the exercise for the current
+    /// Index into the exercise list of the exercise for the current
     /// break, or `None` outside a break.
     pub fn current_exercise(&self) -> Option<usize> {
         match self.phase {
@@ -252,7 +258,7 @@ impl State {
         }
     }
 
-    /// Index into `BUILTIN_EXERCISES` of the exercise the next break will use.
+    /// Index into the exercise list of the exercise the next break will use.
     pub fn next_exercise(&self) -> usize {
         self.next_exercise
     }
@@ -482,7 +488,10 @@ fn hide_warning_if_holding(state: &mut State) -> Vec<Effect> {
 fn before_start(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     match event {
-        Event::ConfigChanged(config) => next.config = *config,
+        Event::ConfigChanged(config) => {
+            next.config = *config;
+            next.next_exercise = config.exercises.first_from(state.next_exercise);
+        }
         Event::User(UserAction::Start) => next.phase = sitting_from(&state.config, now),
         _ => {}
     }
@@ -653,6 +662,8 @@ fn restart_sitting(state: &State, now: Mono) -> (State, Vec<Effect>) {
 fn config_changed(state: &State, config: Config, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.config = config;
+    // An exercise turned off or removed hands the next break to the next one on.
+    next.next_exercise = config.exercises.first_from(state.next_exercise);
     let mut effects = Vec::new();
     if let Phase::Sitting { break_due, warned } = state.phase {
         let started = break_due.saturating_sub(state.config.sitting);
@@ -743,9 +754,10 @@ fn end_break(state: &State, now: Mono, outcome: Outcome) -> (State, Vec<Effect>)
     next.snooze_used = outcome == Outcome::Snoozed;
     let kind = state.current_break_kind();
     // A snoozed break keeps its exercise; a taken or skipped short one moves
-    // on. A long break is a walk, so the exercise waits for the next short one.
+    // on to the next one on. A long break is a walk, so the exercise waits
+    // for the next short one.
     if outcome != Outcome::Snoozed && kind != Some(BreakKind::Long) {
-        next.next_exercise = (state.next_exercise + 1) % BUILTIN_EXERCISES.len();
+        next.next_exercise = state.config.exercises.next_after(state.next_exercise);
     }
     if outcome == Outcome::Taken {
         next.breaks_since_long_break = match kind {

@@ -2,8 +2,8 @@
 //!
 //! Pure text <-> settings conversion; the shell owns the file. Every
 //! option in the Settings window has a key with the same name, under a
-//! table named after its Settings section (`[breaks]`, `[active_hours]`, `[meetings]`,
-//! `[general]`).
+//! table named after its Settings section (`[breaks]`, `[active_hours]`,
+//! `[exercises]`, `[meetings]`, `[general]`).
 //! Missing keys take their default. Unknown keys, wrong types and values
 //! out of range are errors that name the line, so a bad edit can be shown
 //! to the user while the last good settings stay active.
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
 use crate::meetings::DEFAULT_APPS;
-use crate::{ActiveHours, Config, DAY_MINUTES, LongBreak};
+use crate::{ActiveHours, BUILTIN_EXERCISES, Config, DAY_MINUTES, LongBreak, Rotation};
 
 /// Name of the settings file inside the app data folder.
 pub const FILE_NAME: &str = "config.toml";
@@ -78,13 +78,84 @@ pub const MAX_APPS: usize = 50;
 /// Longest app name, in characters.
 pub const MAX_APP_NAME: usize = 80;
 
+/// Most exercises the list may hold, built-in ones included.
+pub const MAX_EXERCISES: usize = 50;
+/// Most steps an exercise may have.
+pub const MAX_STEPS: usize = 5;
+/// Longest exercise name, in characters.
+pub const MAX_EXERCISE_NAME: usize = 60;
+/// Longest reason or step, in characters.
+pub const MAX_EXERCISE_TEXT: usize = 200;
+
 /// Everything the user can set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub breaks: Breaks,
     pub active_hours: ActiveHoursSettings,
+    pub exercises: Exercises,
     pub meetings: Meetings,
     pub general: General,
+}
+
+/// The **Exercises** section: the exercises breaks use in turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exercises {
+    /// Built-in ones (maybe edited) and the user's own, in break order.
+    pub list: Vec<ExerciseSetting>,
+}
+
+impl Default for Exercises {
+    /// The built-in exercises, all on.
+    fn default() -> Self {
+        Self {
+            list: BUILTIN_EXERCISES
+                .iter()
+                .map(|e| ExerciseSetting {
+                    name: e.name.to_string(),
+                    why: e.why.to_string(),
+                    steps: e.steps.iter().map(|s| s.to_string()).collect(),
+                    on: true,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Exercises {
+    /// The same list with spaces trimmed from every text, as the file
+    /// parser does.
+    pub fn trimmed(&self) -> Self {
+        let trim = |t: &String| t.trim().to_string();
+        Self {
+            list: self
+                .list
+                .iter()
+                .map(|e| ExerciseSetting {
+                    name: trim(&e.name),
+                    why: trim(&e.why),
+                    steps: e.steps.iter().map(trim).collect(),
+                    on: e.on,
+                })
+                .collect(),
+        }
+    }
+
+    /// Which exercises the engine may use; all built-ins if the list is
+    /// not valid (it is checked before use).
+    pub fn rotation(&self) -> Rotation {
+        let on: Vec<bool> = self.list.iter().map(|e| e.on).collect();
+        Rotation::new(&on).unwrap_or_default()
+    }
+}
+
+/// One exercise: a name, one sentence on why it helps, 1 to
+/// [`MAX_STEPS`] steps, and whether breaks use it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExerciseSetting {
+    pub name: String,
+    pub why: String,
+    pub steps: Vec<String>,
+    pub on: bool,
 }
 
 /// The **Meetings** section.
@@ -310,6 +381,7 @@ impl Settings {
                 days: a.active_days,
             },
             wait_fullscreen: self.meetings.wait_during_fullscreen,
+            exercises: self.exercises.rotation(),
             ..Config::default()
         }
     }
@@ -341,6 +413,14 @@ impl Settings {
             .map(|a| (a.as_str(), None))
             .collect();
         check_apps("", &names, None)?;
+        let nowhere = ExerciseSpans::default();
+        let exercises: Vec<(&ExerciseSetting, &ExerciseSpans)> = self
+            .exercises
+            .list
+            .iter()
+            .map(|e| (e, &nowhere))
+            .collect();
+        check_exercises("", &exercises, None)?;
         Ok(())
     }
 }
@@ -455,6 +535,84 @@ fn check_apps(
     Ok(())
 }
 
+/// Where an exercise's parts are in the file, when it came from one.
+#[derive(Default)]
+struct ExerciseSpans {
+    name: Option<Range<usize>>,
+    why: Option<Range<usize>>,
+    steps: Option<Range<usize>>,
+    step: Vec<Option<Range<usize>>>,
+}
+
+/// Checks the exercise list: at most [`MAX_EXERCISES`], at least one on,
+/// names present, short and not used twice (case ignored), a short
+/// reason, and 1 to [`MAX_STEPS`] short steps that are not blank.
+/// Texts are checked as given: the parser trims them first.
+fn check_exercises(
+    src: &str,
+    list: &[(&ExerciseSetting, &ExerciseSpans)],
+    whole: Option<Range<usize>>,
+) -> Result<(), ConfigError> {
+    let err = |span: &Option<Range<usize>>, message: String| {
+        Err(error_at(src, span.clone().or(whole.clone()), message))
+    };
+    if list.len() > MAX_EXERCISES {
+        return err(
+            &whole,
+            format!(
+                "exercises can list at most {MAX_EXERCISES}, not {}",
+                list.len()
+            ),
+        );
+    }
+    for (i, (ex, at)) in list.iter().enumerate() {
+        let name = ex.name.trim();
+        if name.is_empty() {
+            return err(&at.name, "an exercise has no name".into());
+        }
+        if name.chars().count() > MAX_EXERCISE_NAME {
+            return err(
+                &at.name,
+                format!("an exercise name is longer than {MAX_EXERCISE_NAME} characters"),
+            );
+        }
+        if list[..i]
+            .iter()
+            .any(|(other, _)| other.name.trim().eq_ignore_ascii_case(name))
+        {
+            return err(&at.name, format!("{name} is in exercises twice"));
+        }
+        if ex.why.trim().chars().count() > MAX_EXERCISE_TEXT {
+            return err(
+                &at.why,
+                format!("the reason for {name} is longer than {MAX_EXERCISE_TEXT} characters"),
+            );
+        }
+        if ex.steps.is_empty() || ex.steps.len() > MAX_STEPS {
+            return err(
+                &at.steps,
+                format!("{name} needs 1 to {MAX_STEPS} steps, not {}", ex.steps.len()),
+            );
+        }
+        for (j, step) in ex.steps.iter().enumerate() {
+            let span = at.step.get(j).cloned().flatten().or(at.steps.clone());
+            if step.trim().is_empty() {
+                return err(&span, format!("a step of {name} is empty"));
+            }
+            if step.trim().chars().count() > MAX_EXERCISE_TEXT {
+                return err(
+                    &span,
+                    format!("a step of {name} is longer than {MAX_EXERCISE_TEXT} characters"),
+                );
+            }
+        }
+    }
+    if !list.iter().any(|(ex, _)| ex.on) {
+        return err(&whole, "keep at least 1 exercise on".into());
+    }
+    Ok(())
+}
+
 /// File layout as written, with spans for error lines. Numbers are read
 /// as `i64` so a negative or huge value gets a range message, not a type error.
 #[derive(Default, Deserialize)]
@@ -462,6 +620,7 @@ fn check_apps(
 struct RawFile {
     breaks: RawBreaks,
     active_hours: RawActiveHours,
+    exercises: RawExercises,
     meetings: RawMeetings,
     general: RawGeneral,
 }
@@ -471,6 +630,48 @@ struct RawFile {
 struct RawMeetings {
     wait_during_fullscreen: Option<bool>,
     apps: Option<Spanned<Vec<Spanned<String>>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawExercises {
+    list: Option<Spanned<Vec<Spanned<RawExercise>>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExercise {
+    name: Spanned<String>,
+    why: Option<Spanned<String>>,
+    steps: Spanned<Vec<Spanned<String>>>,
+    on: Option<bool>,
+}
+
+impl RawExercise {
+    /// The exercise, trimmed, and where its parts are.
+    fn read(self) -> (ExerciseSetting, ExerciseSpans) {
+        let spans = ExerciseSpans {
+            name: Some(self.name.span()),
+            why: self.why.as_ref().map(Spanned::span),
+            steps: Some(self.steps.span()),
+            step: self.steps.get_ref().iter().map(|s| Some(s.span())).collect(),
+        };
+        let exercise = ExerciseSetting {
+            name: self.name.into_inner().trim().to_string(),
+            why: self
+                .why
+                .map(|w| w.into_inner().trim().to_string())
+                .unwrap_or_default(),
+            steps: self
+                .steps
+                .into_inner()
+                .into_iter()
+                .map(|s| s.into_inner().trim().to_string())
+                .collect(),
+            on: self.on.unwrap_or(true),
+        };
+        (exercise, spans)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -568,6 +769,23 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
             names.iter().map(|(n, _)| n.to_string()).collect()
         }
     };
+    let exercises = match raw.exercises.list {
+        None => defaults.exercises,
+        Some(list) => {
+            let whole = list.span();
+            let read: Vec<(ExerciseSetting, ExerciseSpans)> = list
+                .into_inner()
+                .into_iter()
+                .map(|e| e.into_inner().read())
+                .collect();
+            let refs: Vec<(&ExerciseSetting, &ExerciseSpans)> =
+                read.iter().map(|(e, at)| (e, at)).collect();
+            check_exercises(src, &refs, Some(whole))?;
+            Exercises {
+                list: read.into_iter().map(|(e, _)| e).collect(),
+            }
+        }
+    };
     let meetings = Meetings {
         wait_during_fullscreen: raw
             .meetings
@@ -578,6 +796,7 @@ pub fn parse(src: &str) -> Result<Settings, ConfigError> {
     Ok(Settings {
         breaks,
         active_hours,
+        exercises,
         meetings,
         general,
     })
@@ -734,7 +953,31 @@ pub fn encode(settings: &Settings) -> String {
         apps.join(", "),
         g.check_for_updates,
         g.start_at_login,
-    )
+    ) + &encode_exercises(&settings.exercises)
+}
+
+/// The `[exercises]` section, written after the others because each
+/// exercise is its own `[[exercises.list]]` table.
+fn encode_exercises(exercises: &Exercises) -> String {
+    let quote = |t: &str| toml::Value::String(t.to_string()).to_string();
+    let mut out = format!(
+        "\n\
+         [exercises]\n\
+         # The exercises breaks use, in this order. Each has a name, one sentence\n\
+         # on why it helps (why), 1 to {MAX_STEPS} steps, and on = true or false.\n\
+         # Keep at least 1 on. Add your own with another [[exercises.list]].\n"
+    );
+    for ex in &exercises.list {
+        let steps: Vec<String> = ex.steps.iter().map(|s| quote(s)).collect();
+        out.push_str(&format!(
+            "\n[[exercises.list]]\nname = {}\nwhy = {}\nsteps = [{}]\non = {}\n",
+            quote(&ex.name),
+            quote(&ex.why),
+            steps.join(", "),
+            ex.on,
+        ));
+    }
+    out
 }
 
 /// What a reload of the file did.

@@ -963,3 +963,153 @@ body,
   font-size: 13px;
   color: var(--error-text);
 }
+
+/* Exercises section */
+.settings .exercises-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 0 10px;
+}
+
+.settings .exercise-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings .exercise-row {
+  border-top: 1px solid var(--row-line);
+}
+
+.settings .exercise-row .row {
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 0;
+}
+
+.settings .exercise-row .row-text {
+  min-width: 0;
+}
+
+.settings .ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings .row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.settings .text-link {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.settings .exercise-edit {
+  border-top: 1px solid var(--row-line);
+}
+
+.settings .exercise-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 0 16px;
+}
+
+.settings .exercise-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.settings .exercise-form legend {
+  padding: 0;
+}
+
+.settings .exercise-form input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.settings .exercise-form input:focus-visible {
+  outline: 2px solid #2dd4bf;
+  outline-offset: 2px;
+}
+
+.settings .steps {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings .steps li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings .steps input {
+  flex: 1;
+}
+
+.settings .step-num {
+  width: 20px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.settings .remove-step {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.settings .exercise-form .chip-add {
+  align-self: flex-start;
+}
+
+.settings .primary-small {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 13px;
+}
