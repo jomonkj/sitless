@@ -30,9 +30,3 @@ impl ActiveHours {
         self.days[wall.weekday()] && self.start <= minute && minute < self.end
     }
 }
-
-impl Default for ActiveHours {
-    fn default() -> Self {
-        Self::ALWAYS
-    }
-}
