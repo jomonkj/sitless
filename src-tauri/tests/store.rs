@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use sitless_core::Outcome;
-use sitless_core::data::{Day, DayStats, PainAnswer};
+use sitless_core::data::{Day, DayStats, PainAnswer, Progress};
 use sitless_lib::store::{self, Store};
 
 fn day(s: &str) -> Day {
@@ -71,7 +71,7 @@ fn recorded_breaks_survive_reopening() {
         }
     );
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"schema_version\": 2"), "{text}");
+    assert!(text.contains("\"schema_version\": 3"), "{text}");
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn an_old_unversioned_file_is_migrated_and_rewritten_at_the_current_version() {
     assert_eq!(store.today(day("2026-12-08")).breaks_taken, 4);
     store.record(day("2026-12-08"), Outcome::Taken).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"schema_version\": 2"), "{text}");
+    assert!(text.contains("\"schema_version\": 3"), "{text}");
     assert!(text.contains("\"breaks_taken\": 5"), "{text}");
 }
 
@@ -262,4 +262,21 @@ fn killing_a_writer_mid_write_never_loses_saved_data() {
         confirmed = on_disk;
     }
     assert!(confirmed >= 200);
+}
+
+#[test]
+fn persist_saves_counted_breaks_and_the_progress_for_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.json");
+    let mut store = Store::open(path.clone());
+    store.count(day("2026-12-08"), Outcome::Taken);
+    let progress = Progress {
+        next_exercise: 4,
+        breaks_since_long_break: 3,
+    };
+    store.persist(progress).unwrap();
+    drop(store);
+    let reopened = Store::open(path);
+    assert_eq!(reopened.progress(), progress);
+    assert_eq!(reopened.today(day("2026-12-08")).breaks_taken, 1);
 }

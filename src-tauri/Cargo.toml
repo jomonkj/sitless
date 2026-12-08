@@ -55,8 +55,9 @@ tokio = { version = "1", features = ["rt", "macros", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSObject"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSObject", "NSGeometry"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "objc2-core-foundation", "NSWorkspace", "NSRunningApplication", "NSApplication", "NSResponder", "NSWindow", "NSScreen", "NSGraphics"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFNumber", "CFArray", "CFDictionary", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGDirectDisplay", "CGGeometry", "CGError"] }
 objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc"] }

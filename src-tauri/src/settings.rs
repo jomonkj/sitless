@@ -13,7 +13,7 @@ use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use serde::Serialize;
 use sitless_core::settings::{self as model, ConfigError, Reload, Settings};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::config_file::ConfigFile;
@@ -116,25 +116,15 @@ fn reload(app: &AppHandle) {
 
 /// Open the Settings window, or bring it to the front.
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
-        window.unminimize()?;
-        window.show()?;
-        return window.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
+    crate::open_or_focus(
         app,
         WINDOW_LABEL,
-        WebviewUrl::App("index.html#/settings".into()),
+        "settings",
+        "Sitless Settings",
+        (880.0, 640.0),
+        |b| b.min_inner_size(640.0, 480.0),
     )
-    .title("Sitless Settings")
-    // Cmd/Ctrl + and - zoom the page, for large text.
-    .zoom_hotkeys_enabled(true)
-    .inner_size(880.0, 640.0)
-    .min_inner_size(640.0, 480.0)
-    .center()
-    .focused(true)
-    .build()?;
-    window.set_focus()
+    .map(drop)
 }
 
 #[tauri::command]

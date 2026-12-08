@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use sitless_core::{
-    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Sound, State, step,
+    BreakKind, Clock, Config, Effect, Event, FakeClock, Outcome, Progress, Sound, State, step,
 };
 
 const MIN: u64 = 60;
@@ -87,6 +87,10 @@ fn break_ends_taken_at_zero_and_sitting_restarts() {
             Effect::EndBreak {
                 outcome: Outcome::Taken
             },
+            Effect::Persist(Progress {
+                next_exercise: 1,
+                breaks_since_long_break: 1,
+            }),
             Effect::PlaySound(Sound::BreakEnd),
         ]
     );

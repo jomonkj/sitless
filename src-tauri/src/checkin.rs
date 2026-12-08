@@ -1,17 +1,17 @@
 //! The daily pain check-in window, the History window, and counting
-//! sitting time into the day's history. Rules (when to ask, one entry per
-//! day) live in `sitless_core::data::History`; this module only opens
+//! sitting time into the day's history. Rules (when to ask is the engine's
+//! `AskPain`; one entry per day is `sitless_core::data::History`); this module only opens
 //! windows and moves answers into the store.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use sitless_core::data::{Day, MAX_PAIN, PainAnswer};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
-use crate::local_today;
 use crate::store::Store;
+use crate::{local_today, open_or_focus};
 
 const PAIN_LABEL: &str = "pain";
 const HISTORY_LABEL: &str = "history";
@@ -28,18 +28,10 @@ pub fn history_changed(app: &AppHandle) {
     let _ = app.emit(HISTORY_CHANGED_EVENT, ());
 }
 
-/// Call after a break was taken and recorded: opens the check-in if it is
-/// due today and not already open.
-pub fn after_taken_break(app: &AppHandle) {
+/// The engine's `AskPain`: open the check-in for today, unless it is
+/// already open.
+pub fn ask_pain(app: &AppHandle) {
     let today = local_today();
-    let due = app
-        .state::<Mutex<Store>>()
-        .lock()
-        .expect("store lock")
-        .should_ask_pain(today);
-    if !due {
-        return;
-    }
     let pending = app.state::<PendingPain>();
     {
         let mut pending = pending.0.lock().expect("pain lock");
@@ -56,30 +48,31 @@ pub fn after_taken_break(app: &AppHandle) {
 }
 
 fn open_pain_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(PAIN_LABEL) {
-        return window.set_focus();
+    let opened = open_or_focus(
+        app,
+        PAIN_LABEL,
+        "pain",
+        "Sitless daily check-in",
+        (640.0, 340.0),
+        |b| {
+            b.resizable(false)
+                .minimizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+        },
+    )?;
+    if let Some(window) = opened {
+        // The user closing the window counts as "Not today". Quitting
+        // Sitless destroys it without a close request: nothing is saved,
+        // so the check-in is asked again after the next break.
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                save_answer(&handle, PainAnswer::NotToday);
+            }
+        });
     }
-    let window =
-        WebviewWindowBuilder::new(app, PAIN_LABEL, WebviewUrl::App("index.html#/pain".into()))
-            .title("Sitless daily check-in")
-            // Cmd/Ctrl + and - zoom the page, for large text.
-            .zoom_hotkeys_enabled(true)
-            .inner_size(640.0, 340.0)
-            .resizable(false)
-            .minimizable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .center()
-            .focused(true)
-            .build()?;
-    // Closing the window counts as "Not today".
-    let handle = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
-            save_answer(&handle, PainAnswer::NotToday);
-        }
-    });
-    window.set_focus()
+    Ok(())
 }
 
 fn save_answer(app: &AppHandle, answer: PainAnswer) {
@@ -149,67 +142,35 @@ pub fn get_history(store: tauri::State<'_, Mutex<Store>>, days: usize) -> Vec<Da
 
 /// Open the History window, or bring it to the front.
 pub fn open_history(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(HISTORY_LABEL) {
-        window.unminimize()?;
-        window.show()?;
-        return window.set_focus();
-    }
-    let window = WebviewWindowBuilder::new(
+    open_or_focus(
         app,
         HISTORY_LABEL,
-        WebviewUrl::App("index.html#/history".into()),
+        "history",
+        "Sitless History",
+        (960.0, 760.0),
+        |b| b.min_inner_size(520.0, 480.0),
     )
-    .title("Sitless History")
-    // Cmd/Ctrl + and - zoom the page, for large text.
-    .zoom_hotkeys_enabled(true)
-    .inner_size(960.0, 760.0)
-    .min_inner_size(520.0, 480.0)
-    .center()
-    .focused(true)
-    .build()?;
-    window.set_focus()
+    .map(drop)
 }
 
-/// A gap between ticks longer than this is sleep or a stalled timer, not
-/// sitting.
-const MAX_TICK_GAP: Duration = Duration::from_secs(5);
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// Counts sitting time into today's history once a tick, keeping parts of
-/// a second, and saves every few minutes.
-pub struct SittingTime {
-    last: Instant,
-    carry: Duration,
+/// Adds sitting time (whole seconds, from `sitless_core::SittingTime`) to
+/// `day` in memory, and saves every few minutes.
+#[derive(Default)]
+pub struct SittingSaver {
     unsaved: Duration,
 }
 
-impl SittingTime {
-    pub fn new() -> Self {
-        Self {
-            last: Instant::now(),
-            carry: Duration::ZERO,
-            unsaved: Duration::ZERO,
-        }
-    }
-
-    /// `sitting`: the engine was in its sitting phase since the last tick.
-    pub fn tick(&mut self, app: &AppHandle, sitting: bool) {
-        let now = Instant::now();
-        let gap = now.saturating_duration_since(self.last);
-        self.last = now;
-        if !sitting || gap > MAX_TICK_GAP {
+impl SittingSaver {
+    pub fn add(&mut self, app: &AppHandle, day: Day, time: Duration) {
+        if time.is_zero() {
             return;
         }
-        self.carry += gap;
-        let whole = Duration::from_secs(self.carry.as_secs());
-        if whole.is_zero() {
-            return;
-        }
-        self.carry -= whole;
-        self.unsaved += whole;
+        self.unsaved += time;
         let store = app.state::<Mutex<Store>>();
         let mut store = store.lock().expect("store lock");
-        store.add_sitting(local_today(), whole);
+        store.add_sitting(day, time);
         if self.unsaved >= SAVE_EVERY {
             self.unsaved = Duration::ZERO;
             if let Err(e) = store.save() {

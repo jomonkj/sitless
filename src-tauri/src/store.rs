@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sitless_core::Outcome;
-use sitless_core::data::{self, Day, DayStats, DecodeError, History, PainAnswer};
+use sitless_core::data::{self, Day, DayStats, DecodeError, History, PainAnswer, Progress};
 
 /// Name of the data file inside the app data folder.
 pub const FILE_NAME: &str = "data.json";
@@ -159,7 +159,23 @@ impl Store {
     /// Count a finished break and save. The count is kept in memory even
     /// when the save fails.
     pub fn record(&mut self, day: Day, outcome: Outcome) -> io::Result<()> {
+        self.count(day, outcome);
+        self.save()
+    }
+
+    /// Count a finished break in memory; the engine's `Persist` saves it.
+    pub fn count(&mut self, day: Day, outcome: Outcome) {
         self.history.record(day, outcome);
+    }
+
+    /// Where the break rotation stood at the last save.
+    pub fn progress(&self) -> Progress {
+        self.history.progress()
+    }
+
+    /// Keep `progress` and save everything held in memory.
+    pub fn persist(&mut self, progress: Progress) -> io::Result<()> {
+        self.history.set_progress(progress);
         self.save()
     }
 
