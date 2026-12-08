@@ -4,6 +4,7 @@
 
 mod monitors;
 pub mod store;
+mod updates;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -11,11 +12,12 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::Serialize;
 use sitless_core::data::{Day, DayStats};
+use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
     BUILTIN_EXERCISES, Clock, Config, Effect, Event, SAFETY_LINE, State, SystemClock, step,
 };
 use store::Store;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
@@ -23,6 +25,8 @@ use tauri::{
 
 const PAUSE_PREFIX: &str = "pause-";
 const VIEW_STATE_EVENT: &str = "view-state";
+const MENU_CHECK_NOW: &str = "check-updates";
+const MENU_AUTO_CHECK: &str = "auto-check-updates";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -328,6 +332,18 @@ fn spawn_scheduler(app: AppHandle, tray: Tray) {
     });
 }
 
+fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
+    match event.id().as_ref() {
+        MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
+        MENU_AUTO_CHECK => {
+            // The OS has already flipped the check mark; follow it.
+            let on = auto_check.is_checked().unwrap_or(!updates::is_enabled(app));
+            updates::send(app, UpdateEvent::SetEnabled(on));
+        }
+        _ => {}
+    }
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
     let today = MenuItem::with_id(
@@ -338,12 +354,40 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
+    let check_now = MenuItem::with_id(
+        app,
+        MENU_CHECK_NOW,
+        "Check for updates…",
+        true,
+        None::<&str>,
+    )?;
+    let auto_check = CheckMenuItem::with_id(
+        app,
+        MENU_AUTO_CHECK,
+        "Check for updates automatically",
+        true,
+        updates::is_enabled(app.handle()),
+        None::<&str>,
+    )?;
+    let separator2 = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
-    let menu = Menu::with_items(app, &[&status, &today, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &today,
+            &separator,
+            &check_now,
+            &auto_check,
+            &separator2,
+            &quit,
+        ],
+    )?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Sitless")
         .menu(&menu)
-        .show_menu_on_left_click(true);
+        .show_menu_on_left_click(true)
+        .on_menu_event(move |app, event| on_menu(app, &event, &auto_check));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -358,7 +402,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(Engine::new()))
+        .manage(Mutex::new(updates::Updates::new(
+            updates::enabled_from_env(),
+        )))
         .manage(Mutex::new(PauseWindows::default()))
         .invoke_handler(tauri::generate_handler![get_view_state])
         .setup(|app| {
@@ -373,6 +422,7 @@ pub fn run() {
             app.manage(Mutex::new(store));
             let tray = build_tray(app)?;
             spawn_scheduler(app.handle().clone(), tray);
+            updates::spawn_daily_check(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
