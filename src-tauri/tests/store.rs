@@ -36,11 +36,12 @@ fn recorded_breaks_survive_reopening() {
         reopened.today(day("2026-12-08")),
         DayStats {
             breaks_taken: 2,
-            breaks_skipped: 1
+            breaks_skipped: 1,
+            ..DayStats::default()
         }
     );
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"schema_version\": 1"), "{text}");
+    assert!(text.contains("\"schema_version\": 2"), "{text}");
 }
 
 #[test]
@@ -65,7 +66,7 @@ fn an_old_unversioned_file_is_migrated_and_rewritten_at_the_current_version() {
     assert_eq!(store.today(day("2026-12-08")).breaks_taken, 4);
     store.record(day("2026-12-08"), Outcome::Taken).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"schema_version\": 1"), "{text}");
+    assert!(text.contains("\"schema_version\": 2"), "{text}");
     assert!(text.contains("\"breaks_taken\": 5"), "{text}");
 }
 
