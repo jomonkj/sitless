@@ -19,6 +19,8 @@ pub struct Config {
     pub warning: Option<Duration>,
     /// How far **Snooze** pushes a break back.
     pub snooze: Duration,
+    /// How long **Pause** stops reminders.
+    pub pause: Duration,
 }
 
 impl Default for Config {
@@ -28,6 +30,7 @@ impl Default for Config {
             short_break: Duration::from_secs(2 * 60),
             warning: Some(Duration::from_secs(60)),
             snooze: Duration::from_secs(5 * 60),
+            pause: Duration::from_secs(60 * 60),
         }
     }
 }
@@ -52,6 +55,10 @@ pub enum UserAction {
     Snooze,
     /// **Skip break**: the first press arms the confirm, the second skips.
     Skip,
+    /// Stop reminders for `Config::pause`.
+    Pause,
+    /// End a pause early.
+    Resume,
 }
 
 /// Sounds the shell can play.
@@ -101,6 +108,7 @@ enum Phase {
         ends: Mono,
         skip_armed: bool,
     },
+    Paused { until: Mono },
 }
 
 /// Engine state.
@@ -127,8 +135,13 @@ impl State {
             Phase::Sitting { break_due, .. } => {
                 Some(ceil_secs(break_due.saturating_since(now)).div_ceil(60))
             }
-            Phase::OnBreak { .. } => None,
+            Phase::OnBreak { .. } | Phase::Paused { .. } => None,
         }
+    }
+
+    /// Reminders are paused.
+    pub fn is_paused(&self) -> bool {
+        matches!(self.phase, Phase::Paused { .. })
     }
 
     /// The coming or current break was already snoozed, so **Snooze** is spent.
@@ -150,7 +163,7 @@ impl State {
     /// Whole seconds (rounded up) left in the current break, or `None` while sitting.
     pub fn break_seconds_left(&self, now: Mono) -> Option<u64> {
         match self.phase {
-            Phase::Sitting { .. } => None,
+            Phase::Sitting { .. } | Phase::Paused { .. } => None,
             Phase::OnBreak { ends, .. } => Some(ceil_secs(ends.saturating_since(now))),
         }
     }
@@ -166,7 +179,7 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
         Event::Tick => tick(state, now),
         Event::User(UserAction::DismissWarning) => (*state, vec![Effect::HideWarning]),
         Event::User(UserAction::TakeBreakNow) => match state.phase {
-            Phase::Sitting { .. } => begin_break(state, now),
+            Phase::Sitting { .. } | Phase::Paused { .. } => begin_break(state, now),
             Phase::OnBreak { .. } => (*state, Vec::new()),
         },
         Event::User(UserAction::Snooze) => match state.phase {
@@ -193,14 +206,44 @@ pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
                 };
                 (next, Vec::new())
             }
-            Phase::Sitting { .. } => (*state, Vec::new()),
+            Phase::Sitting { .. } | Phase::Paused { .. } => (*state, Vec::new()),
+        },
+        Event::User(UserAction::Pause) => match state.phase {
+            Phase::Sitting { warned, .. } => {
+                let mut next = *state;
+                next.phase = Phase::Paused {
+                    until: now + state.config.pause,
+                };
+                // Pausing gives up the coming break, so its snooze resets too.
+                next.snooze_used = false;
+                let effects = if warned {
+                    vec![Effect::HideWarning]
+                } else {
+                    Vec::new()
+                };
+                (next, effects)
+            }
+            // The pause screen has its own Snooze and Skip; a pause there
+            // would be a skip without the confirm.
+            Phase::OnBreak { .. } | Phase::Paused { .. } => (*state, Vec::new()),
+        },
+        Event::User(UserAction::Resume) => match state.phase {
+            Phase::Paused { .. } => resume(state, now),
+            _ => (*state, Vec::new()),
         },
     }
+}
+
+fn resume(state: &State, now: Mono) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.phase = sitting_from(&state.config, now);
+    (next, Vec::new())
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
     match state.phase {
         Phase::Sitting { break_due, .. } if now >= break_due => begin_break(state, now),
+        Phase::Paused { until } if now >= until => resume(state, now),
         Phase::Sitting {
             break_due,
             warned: false,

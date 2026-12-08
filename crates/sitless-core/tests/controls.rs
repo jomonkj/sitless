@@ -243,6 +243,80 @@ fn skip_while_sitting_does_nothing() {
 }
 
 #[test]
+fn pause_stops_reminders_and_ends_on_its_own_after_an_hour() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(10 * MIN));
+    let (state, effects) = step(&state, &user(UserAction::Pause), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(state.is_paused());
+    assert_eq!(state.minutes_to_break(clock.now()), None);
+    assert_eq!(state.break_seconds_left(clock.now()), None);
+
+    // Well past the old break time, nothing happens while paused.
+    let (state, effects) = tick_after(&clock, &state, secs(60 * MIN - 1));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(state.is_paused());
+
+    let (state, effects) = tick_after(&clock, &state, secs(1));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(!state.is_paused());
+    assert_eq!(state.minutes_to_break(clock.now()), Some(30));
+}
+
+#[test]
+fn resume_restarts_the_sitting_countdown() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::Pause), clock.now());
+    clock.advance(secs(20 * MIN));
+    let (state, effects) = step(&state, &user(UserAction::Resume), clock.now());
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(!state.is_paused());
+    assert_eq!(state.minutes_to_break(clock.now()), Some(30));
+}
+
+#[test]
+fn pause_hides_a_visible_warning() {
+    let (clock, state) = start();
+    let (state, _) = tick_after(&clock, &state, secs(29 * MIN + 30));
+    let (_, effects) = step(&state, &user(UserAction::Pause), clock.now());
+    assert_eq!(effects, vec![Effect::HideWarning]);
+}
+
+#[test]
+fn pause_during_a_break_does_nothing() {
+    let clock = FakeClock::new();
+    let state = on_break(&clock);
+    let (next, effects) = step(&state, &user(UserAction::Pause), clock.now());
+    assert!(effects.is_empty());
+    assert_eq!(next, state);
+}
+
+#[test]
+fn take_a_break_now_while_paused_ends_the_pause_and_starts_a_break() {
+    let (clock, state) = start();
+    let (state, _) = step(&state, &user(UserAction::Pause), clock.now());
+    clock.advance(secs(MIN));
+    let (state, effects) = step(&state, &user(UserAction::TakeBreakNow), clock.now());
+    assert!(effects.contains(&Effect::PlaySound(Sound::BreakStart)));
+    assert!(!state.is_paused());
+    assert_eq!(state.break_seconds_left(clock.now()), Some(120));
+}
+
+#[test]
+fn snooze_skip_and_resume_do_nothing_when_they_do_not_apply() {
+    let (clock, state) = start();
+    let (next, effects) = step(&state, &user(UserAction::Resume), clock.now());
+    assert!(effects.is_empty());
+    assert_eq!(next, state);
+    let (paused, _) = step(&state, &user(UserAction::Pause), clock.now());
+    for action in [UserAction::Snooze, UserAction::Skip, UserAction::Pause] {
+        let (next, effects) = step(&paused, &user(action), clock.now());
+        assert!(effects.is_empty(), "{action:?}: {effects:?}");
+        assert_eq!(next, paused, "{action:?}");
+    }
+}
+
+#[test]
 fn warning_can_be_turned_off() {
     let clock = FakeClock::new();
     let config = Config {
