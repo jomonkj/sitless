@@ -95,7 +95,10 @@ proptest! {
 #[test]
 fn a_fixed_file_clears_the_error() {
     let mut live = ActiveSettings::new(Settings::default());
-    assert!(matches!(live.reload("breaks.idle_time = 0"), Reload::Rejected(_)));
+    assert!(matches!(
+        live.reload("breaks.idle_time = 0"),
+        Reload::Rejected(_)
+    ));
     assert_eq!(*live.settings(), Settings::default());
     assert!(live.error().is_some());
     let mut fixed = Settings::default();

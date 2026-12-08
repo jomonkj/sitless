@@ -49,7 +49,7 @@ fn current_view(app: &AppHandle) -> SettingsView {
 fn apply(app: &AppHandle, settings: Option<Settings>) {
     if let Some(settings) = settings {
         eprintln!("sitless: settings changed: {settings:?}");
-        crate::set_schedule(app, &settings);
+        crate::use_settings(app, &settings);
     }
     let _ = app.emit(SETTINGS_EVENT, current_view(app));
 }
@@ -151,6 +151,31 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<SettingsView,
     };
     apply(&app, changed.then_some(settings));
     Ok(current_view(&app))
+}
+
+/// The tray's "Check for updates automatically" item: save the new value.
+pub fn set_check_for_updates(app: &AppHandle, on: bool) {
+    let result = {
+        let file = app.state::<Mutex<ConfigFile>>();
+        let mut file = file.lock().expect("config lock");
+        let mut settings = *file.settings();
+        settings.general.check_for_updates = on;
+        file.save(settings).map(|()| settings)
+    };
+    match result {
+        Ok(settings) => apply(app, Some(settings)),
+        Err(e) => {
+            eprintln!("sitless: could not save check_for_updates: {e}");
+            // Still follow the user's choice for this run.
+            let mut settings = *app
+                .state::<Mutex<ConfigFile>>()
+                .lock()
+                .expect("config lock")
+                .settings();
+            settings.general.check_for_updates = on;
+            crate::use_settings(app, &settings);
+        }
+    }
 }
 
 /// Ask where to save, then write the settings there. `None` if cancelled.

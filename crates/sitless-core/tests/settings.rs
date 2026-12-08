@@ -115,11 +115,13 @@ fn settings_set_the_engine_schedule() {
     let mut s = Settings::default();
     s.breaks.sitting_time = 45;
     s.breaks.break_time = 5;
+    s.breaks.idle_time = 4;
     assert_eq!(
         s.schedule(),
         Config {
             sitting: Duration::from_secs(45 * 60),
             short_break: Duration::from_secs(5 * 60),
+            idle_limit: Duration::from_secs(4 * 60),
         }
     );
     assert_eq!(Settings::default().schedule(), Config::default());

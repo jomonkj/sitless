@@ -10,6 +10,7 @@ fn config(sit_min: u64, break_min: u64) -> Config {
     Config {
         sitting: Duration::from_secs(sit_min * MIN),
         short_break: Duration::from_secs(break_min * MIN),
+        idle_limit: Duration::from_secs(2 * MIN),
     }
 }
 
@@ -51,6 +52,30 @@ fn a_break_in_progress_keeps_its_length_and_the_next_sitting_uses_the_new_time()
     let (state, effects) = step(&state, &Event::Tick, clock.now());
     assert!(matches!(effects.as_slice(), [Effect::EndBreak { .. }]));
     assert_eq!(state.minutes_to_break(clock.now()), Some(50));
+}
+
+#[test]
+fn a_new_idle_time_decides_what_counts_as_a_break() {
+    let clock = FakeClock::new();
+    let state = State::new(config(30, 2), clock.now());
+    let longer_idle = Config {
+        idle_limit: Duration::from_secs(5 * MIN),
+        ..config(30, 2)
+    };
+    let (state, _) = step(&state, &Event::ConfigChanged(longer_idle), clock.now());
+    clock.advance(Duration::from_secs(10 * MIN));
+    let (state, _) = step(
+        &state,
+        &Event::IdleFor(Duration::from_secs(3 * MIN)),
+        clock.now(),
+    );
+    assert_eq!(state.minutes_to_break(clock.now()), Some(20));
+    let (state, _) = step(
+        &state,
+        &Event::IdleFor(Duration::from_secs(5 * MIN)),
+        clock.now(),
+    );
+    assert_eq!(state.minutes_to_break(clock.now()), Some(30));
 }
 
 mod properties {
