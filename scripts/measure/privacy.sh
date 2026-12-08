@@ -27,6 +27,7 @@ trap 'kill "$watcher" 2>/dev/null || true; rm -rf "$work"' EXIT
 # Keep a list of every pid that was Sitless or one of its helpers.
 ( while kill -0 "$main" 2>/dev/null; do sitless_pids >>"$work/pids" 2>/dev/null || true; sleep 2; done ) &
 watcher=$!
+disown "$watcher"
 
 echo "watching for $secs s..."
 # Process lines look like "time,name.pid,..."; flow lines like
