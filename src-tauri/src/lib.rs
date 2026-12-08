@@ -7,6 +7,7 @@
 mod monitors;
 mod sound;
 pub mod store;
+mod updates;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -14,12 +15,13 @@ use std::time::Duration;
 use monitors::{Layout, Screen};
 use serde::{Deserialize, Serialize};
 use sitless_core::data::{Day, DayStats};
+use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
     BUILTIN_EXERCISES, Clock, Config, Effect, Event, SAFETY_LINE, State, SystemClock, UserAction,
     step,
 };
 use store::Store;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
@@ -30,6 +32,8 @@ const WARNING_WINDOW: &str = "warning";
 const VIEW_STATE_EVENT: &str = "view-state";
 const TAKE_BREAK_SHORTCUT: &str = "CmdOrCtrl+Shift+B";
 const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
+const MENU_CHECK_NOW: &str = "check-updates";
+const MENU_AUTO_CHECK: &str = "auto-check-updates";
 
 /// Snapshot sent to the UI. The UI does no timing of its own.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -476,6 +480,20 @@ fn spawn_scheduler(app: AppHandle) {
     });
 }
 
+fn on_menu(app: &AppHandle, event: &MenuEvent, auto_check: &CheckMenuItem<tauri::Wry>) {
+    match event.id().as_ref() {
+        "take" => send(app, Event::User(UserAction::TakeBreakNow)),
+        "pause" => toggle_pause(app),
+        MENU_CHECK_NOW => updates::send(app, UpdateEvent::CheckRequested(Check::Manual)),
+        MENU_AUTO_CHECK => {
+            // The OS has already flipped the check mark; follow it.
+            let on = auto_check.is_checked().unwrap_or(!updates::is_enabled(app));
+            updates::send(app, UpdateEvent::SetEnabled(on));
+        }
+        _ => {}
+    }
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
     let take = MenuItem::with_id(
@@ -494,21 +512,44 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
+    let check_now = MenuItem::with_id(
+        app,
+        MENU_CHECK_NOW,
+        "Check for updates…",
+        true,
+        None::<&str>,
+    )?;
+    let auto_check = CheckMenuItem::with_id(
+        app,
+        MENU_AUTO_CHECK,
+        "Check for updates automatically",
+        true,
+        updates::is_enabled(app.handle()),
+        None::<&str>,
+    )?;
+    let separator3 = PredefinedMenuItem::separator(app)?;
     let separator2 = PredefinedMenuItem::separator(app)?;
     let quit = PredefinedMenuItem::quit(app, Some("Quit Sitless"))?;
     let menu = Menu::with_items(
         app,
-        &[&status, &today, &separator, &take, &pause, &separator2, &quit],
+        &[
+            &status,
+            &today,
+            &separator,
+            &take,
+            &pause,
+            &separator2,
+            &check_now,
+            &auto_check,
+            &separator3,
+            &quit,
+        ],
     )?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Sitless")
         .menu(&menu)
         .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "take" => send(app, Event::User(UserAction::TakeBreakNow)),
-            "pause" => toggle_pause(app),
-            _ => {}
-        });
+        .on_menu_event(move |app, event| on_menu(app, &event, &auto_check));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -546,11 +587,16 @@ fn register_shortcuts(app: &tauri::App) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     builder
         .manage(Mutex::new(Engine::new()))
+        .manage(Mutex::new(updates::Updates::new(
+            updates::enabled_from_env(),
+        )))
         .manage(Mutex::new(PauseWindows::default()))
         .invoke_handler(tauri::generate_handler![get_view_state, user_action])
         .setup(|app| {
@@ -568,6 +614,7 @@ pub fn run() {
             #[cfg(desktop)]
             register_shortcuts(app);
             spawn_scheduler(app.handle().clone());
+            updates::spawn_daily_check(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

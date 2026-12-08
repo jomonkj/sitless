@@ -16,10 +16,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
+# generate_context! emits serde_json for the plugins section of tauri.conf.json.
+serde_json = "1"
 sitless-core = { path = "../crates/sitless-core" }
 tokio = { version = "1", features = ["time"] }
 tempfile = "3.27.0"
 jiff = "1.1.0"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
 rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

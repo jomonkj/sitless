@@ -18,6 +18,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -25,5 +26,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY2RDY5MEEyNTAyMTZCOUEKUldTYWF5RlFvcERXWmtuQ1NsUEIxQU5PdUVGRC82M01tZURRdFljYk5mb0M2WEF2TlZMREdSRjIK",
+      "endpoints": [
+        "https://github.com/jomonkj/sitless/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

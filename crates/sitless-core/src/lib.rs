@@ -7,6 +7,7 @@
 mod clock;
 pub mod data;
 mod exercises;
+pub mod update;
 
 use std::time::Duration;
 
