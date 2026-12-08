@@ -10,6 +10,7 @@ fn arb_config() -> impl Strategy<Value = Config> {
     (1u64..=120 * 60, 1u64..=30 * 60).prop_map(|(sit, brk)| Config {
         sitting: Duration::from_secs(sit),
         short_break: Duration::from_secs(brk),
+        ..Config::default()
     })
 }
 

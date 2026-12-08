@@ -66,6 +66,7 @@ fn config_from_env() -> Config {
     Config {
         sitting: secs("SITLESS_SITTING_SECS").unwrap_or(default.sitting),
         short_break: secs("SITLESS_BREAK_SECS").unwrap_or(default.short_break),
+        idle_limit: secs("SITLESS_IDLE_SECS").unwrap_or(default.idle_limit),
     }
 }
 

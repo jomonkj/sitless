@@ -15,6 +15,8 @@ pub use clock::{Clock, FakeClock, Mono, SystemClock};
 pub struct Config {
     pub sitting: Duration,
     pub short_break: Duration,
+    /// Time without input that counts as a break.
+    pub idle_limit: Duration,
 }
 
 impl Default for Config {
@@ -22,6 +24,7 @@ impl Default for Config {
         Self {
             sitting: Duration::from_secs(30 * 60),
             short_break: Duration::from_secs(2 * 60),
+            idle_limit: Duration::from_secs(2 * 60),
         }
     }
 }
@@ -31,6 +34,17 @@ impl Default for Config {
 pub enum Event {
     /// Time passed; sent by the shell about once a second.
     Tick,
+    /// Time since the last keyboard or mouse input. The shell sends it
+    /// before each `Tick`.
+    IdleFor(Duration),
+    /// The computer is going to sleep.
+    Sleep,
+    /// The computer woke from sleep.
+    Wake,
+    /// The screen locked.
+    Lock,
+    /// The screen unlocked.
+    Unlock,
 }
 
 /// Kind of break. Only short breaks exist so far.
@@ -59,6 +73,8 @@ pub enum Outcome {
 enum Phase {
     Sitting { break_due: Mono },
     OnBreak { kind: BreakKind, ends: Mono },
+    /// The countdown is stopped until the computer is awake and unlocked.
+    Away { asleep: bool, locked: bool },
 }
 
 /// Engine state.
@@ -66,6 +82,7 @@ enum Phase {
 pub struct State {
     config: Config,
     phase: Phase,
+    breaks_since_long_break: u32,
 }
 
 impl State {
@@ -75,24 +92,48 @@ impl State {
             phase: Phase::Sitting {
                 break_due: now + config.sitting,
             },
+            breaks_since_long_break: 0,
         }
     }
 
+    /// Short breaks taken since the last long break. Idle resets do not count.
+    pub fn breaks_since_long_break(&self) -> u32 {
+        self.breaks_since_long_break
+    }
+
     /// Whole minutes (rounded up) until the next break, or `None` during a break.
+    /// While the countdown is stopped (sleep or lock) this is the full
+    /// sitting time, because that is where it restarts.
     pub fn minutes_to_break(&self, now: Mono) -> Option<u64> {
         match self.phase {
             Phase::Sitting { break_due } => {
                 Some(ceil_secs(break_due.saturating_since(now)).div_ceil(60))
             }
             Phase::OnBreak { .. } => None,
+            Phase::Away { .. } => Some(ceil_secs(self.config.sitting).div_ceil(60)),
         }
+    }
+
+    /// True while sleep or lock has stopped the countdown.
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.phase, Phase::Away { .. })
     }
 
     /// Whole seconds (rounded up) left in the current break, or `None` while sitting.
     pub fn break_seconds_left(&self, now: Mono) -> Option<u64> {
         match self.phase {
-            Phase::Sitting { .. } => None,
+            Phase::Sitting { .. } | Phase::Away { .. } => None,
             Phase::OnBreak { ends, .. } => Some(ceil_secs(ends.saturating_since(now))),
+        }
+    }
+}
+
+impl State {
+    /// Records a taken break and returns the effect that ends it.
+    fn break_taken(&mut self) -> Effect {
+        self.breaks_since_long_break += 1;
+        Effect::EndBreak {
+            outcome: Outcome::Taken,
         }
     }
 }
@@ -105,7 +146,76 @@ fn ceil_secs(d: Duration) -> u64 {
 pub fn step(state: &State, event: &Event, now: Mono) -> (State, Vec<Effect>) {
     match event {
         Event::Tick => tick(state, now),
+        Event::IdleFor(idle) => idle_for(state, *idle, now),
+        Event::Sleep => go_away(state, Reason::Sleep),
+        Event::Wake => come_back(state, Reason::Sleep, now),
+        Event::Lock => go_away(state, Reason::Lock),
+        Event::Unlock => come_back(state, Reason::Lock, now),
     }
+}
+
+/// Why the countdown is stopped.
+#[derive(Clone, Copy)]
+enum Reason {
+    Sleep,
+    Lock,
+}
+
+/// Sleep or lock stops the countdown. A break in progress ends as taken:
+/// the user has left the computer.
+fn go_away(state: &State, reason: Reason) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    let mut effects = Vec::new();
+    let (mut asleep, mut locked) = match state.phase {
+        Phase::Away { asleep, locked } => (asleep, locked),
+        Phase::OnBreak { .. } => {
+            effects.push(next.break_taken());
+            (false, false)
+        }
+        Phase::Sitting { .. } => (false, false),
+    };
+    match reason {
+        Reason::Sleep => asleep = true,
+        Reason::Lock => locked = true,
+    }
+    next.phase = Phase::Away { asleep, locked };
+    (next, effects)
+}
+
+/// Wake or unlock. Once the computer is both awake and unlocked, the
+/// countdown restarts from the full sitting time. A wake or unlock with no
+/// matching sleep or lock (a missed notification) also restarts it.
+fn come_back(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    next.phase = match (state.phase, reason) {
+        (Phase::OnBreak { .. }, _) => state.phase,
+        (Phase::Away { locked: true, .. }, Reason::Sleep) => Phase::Away {
+            asleep: false,
+            locked: true,
+        },
+        (Phase::Away { asleep: true, .. }, Reason::Lock) => Phase::Away {
+            asleep: true,
+            locked: false,
+        },
+        _ => Phase::Sitting {
+            break_due: now + state.config.sitting,
+        },
+    };
+    (next, Vec::new())
+}
+
+/// Idle at or over the limit is a completed break: the sitting countdown
+/// restarts from full. It is not a taken break, so it emits no effect.
+fn idle_for(state: &State, idle: Duration, now: Mono) -> (State, Vec<Effect>) {
+    let mut next = *state;
+    if let Phase::Sitting { .. } = state.phase
+        && idle >= state.config.idle_limit
+    {
+        next.phase = Phase::Sitting {
+            break_due: now + state.config.sitting,
+        };
+    }
+    (next, Vec::new())
 }
 
 fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
@@ -125,9 +235,7 @@ fn tick(state: &State, now: Mono) -> (State, Vec<Effect>) {
             next.phase = Phase::Sitting {
                 break_due: now + state.config.sitting,
             };
-            effects.push(Effect::EndBreak {
-                outcome: Outcome::Taken,
-            });
+            effects.push(next.break_taken());
         }
         _ => {}
     }
