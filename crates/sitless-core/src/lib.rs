@@ -5,6 +5,7 @@
 //! [`FakeClock`].
 
 mod clock;
+pub mod update;
 
 use std::time::Duration;
 
