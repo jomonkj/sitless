@@ -4,6 +4,7 @@
 //! shell must apply. Time is always passed in, so tests drive it with a
 //! [`FakeClock`].
 
+mod active_hours;
 mod clock;
 pub mod data;
 mod exercises;
@@ -13,6 +14,7 @@ pub mod update;
 
 use std::time::Duration;
 
+pub use active_hours::{ActiveHours, DAY_MINUTES};
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
 pub use exercises::{BUILTIN_EXERCISES, Exercise, SAFETY_LINE};
 pub use platform::{FakePlatform, Platform, SystemEvent, tick_events};
@@ -32,6 +34,8 @@ pub struct Config {
     pub pause: Duration,
     /// A longer break after some short ones; `None` turns long breaks off.
     pub long_break: Option<LongBreak>,
+    /// When reminders run. Needs wall time; steps without it always run.
+    pub active_hours: ActiveHours,
 }
 
 /// Long-break settings.
@@ -53,6 +57,7 @@ impl Default for Config {
             snooze: Duration::from_secs(5 * 60),
             pause: Duration::from_secs(60 * 60),
             long_break: None,
+            active_hours: ActiveHours::ALWAYS,
         }
     }
 }
@@ -161,6 +166,9 @@ enum Phase {
     Paused {
         until: Mono,
     },
+    /// Outside active hours or days: no countdown, no warning, no break
+    /// unless the user asks for one.
+    Quiet,
     /// The countdown is stopped until the computer is awake and unlocked.
     Away {
         asleep: bool,
@@ -201,7 +209,9 @@ impl State {
     pub fn current_exercise(&self) -> Option<usize> {
         match self.phase {
             Phase::OnBreak { exercise, .. } => Some(exercise),
-            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => None,
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } | Phase::Quiet => {
+                None
+            }
         }
     }
 
@@ -265,13 +275,18 @@ impl State {
         match self.phase {
             Phase::Sitting { break_due, .. } => Some(ceil_secs(break_due.saturating_since(now))),
             Phase::Away { .. } => Some(ceil_secs(self.config.sitting)),
-            Phase::OnBreak { .. } | Phase::Paused { .. } => None,
+            Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Quiet => None,
         }
     }
 
     /// True while sleep or lock has stopped the countdown.
     pub fn is_stopped(&self) -> bool {
         matches!(self.phase, Phase::Away { .. })
+    }
+
+    /// Outside active hours or days.
+    pub fn is_quiet(&self) -> bool {
+        matches!(self.phase, Phase::Quiet)
     }
 
     /// Reminders are paused.
@@ -299,7 +314,9 @@ impl State {
     pub fn break_seconds_left(&self, now: Mono) -> Option<u64> {
         match self.phase {
             Phase::OnBreak { ends, .. } => Some(ceil_secs(ends.saturating_since(now))),
-            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => None,
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } | Phase::Quiet => {
+                None
+            }
         }
     }
 
@@ -332,17 +349,47 @@ fn ceil_secs(d: Duration) -> u64 {
 /// only decides the local day; every duration uses `now.mono`.
 pub fn step(state: &State, event: &Event, now: impl Into<Now>) -> (State, Vec<Effect>) {
     let now = now.into();
-    let state = &state.on_day(now.wall);
+    let wall = now.wall;
+    let state = &state.on_day(wall);
     let now = now.mono;
-    match event {
-        Event::Tick => tick(state, now),
-        Event::IdleFor(idle) => idle_for(state, *idle, now),
-        Event::Sleep => go_away(state, Reason::Sleep, now),
-        Event::Wake => come_back(state, Reason::Sleep, now),
-        Event::Lock => go_away(state, Reason::Lock, now),
-        Event::Unlock => come_back(state, Reason::Lock, now),
-        Event::ConfigChanged(config) => config_changed(state, *config, now),
-        Event::User(action) => user(state, *action, now),
+    // Checked before the event, so nothing starts outside active hours,
+    // and after it, so a new state or new hours take effect at once.
+    let (state, mut effects) = follow_active_hours(state, wall, now);
+    let (state, more) = match event {
+        Event::Tick => tick(&state, now),
+        Event::IdleFor(idle) => idle_for(&state, *idle, now),
+        Event::Sleep => go_away(&state, Reason::Sleep, now),
+        Event::Wake => come_back(&state, Reason::Sleep, now),
+        Event::Lock => go_away(&state, Reason::Lock, now),
+        Event::Unlock => come_back(&state, Reason::Lock, now),
+        Event::ConfigChanged(config) => config_changed(&state, *config, now),
+        Event::User(action) => user(&state, *action, now),
+    };
+    effects.extend(more);
+    let (state, more) = follow_active_hours(&state, wall, now);
+    effects.extend(more);
+    (state, effects)
+}
+
+/// Sitting outside active hours goes quiet (hiding the warning); quiet
+/// inside them starts a fresh sitting countdown. A break, a pause or time
+/// away carries on and is checked again when it ends.
+fn follow_active_hours(state: &State, wall: Option<Wall>, now: Mono) -> (State, Vec<Effect>) {
+    let active = wall.is_none_or(|w| state.config.active_hours.contains(w));
+    match state.phase {
+        Phase::Sitting { warned, .. } if !active => {
+            let mut next = *state;
+            next.phase = Phase::Quiet;
+            next.snooze_used = false;
+            let effects = if warned {
+                vec![Effect::HideWarning]
+            } else {
+                Vec::new()
+            };
+            (next, effects)
+        }
+        Phase::Quiet if active => restart_sitting(state, now),
+        _ => (*state, Vec::new()),
     }
 }
 
@@ -351,7 +398,7 @@ fn user(state: &State, action: UserAction, now: Mono) -> (State, Vec<Effect>) {
         UserAction::DismissWarning => (*state, vec![Effect::HideWarning]),
         UserAction::TakeBreakNow => match state.phase {
             Phase::OnBreak { .. } => (*state, Vec::new()),
-            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } | Phase::Quiet => {
                 begin_break(state, now)
             }
         },
@@ -385,7 +432,7 @@ fn user(state: &State, action: UserAction, now: Mono) -> (State, Vec<Effect>) {
                 };
                 (next, Vec::new())
             }
-            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+            Phase::Sitting { .. } | Phase::Paused { .. } | Phase::Away { .. } | Phase::Quiet => {
                 (*state, Vec::new())
             }
         },
@@ -406,7 +453,8 @@ fn user(state: &State, action: UserAction, now: Mono) -> (State, Vec<Effect>) {
             }
             // The pause screen has its own Snooze and Skip; a pause there
             // would be a skip without the confirm. Away, nobody can press it.
-            Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Away { .. } => {
+            // Quiet, there is nothing to pause.
+            Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Away { .. } | Phase::Quiet => {
                 (*state, Vec::new())
             }
         },
@@ -429,6 +477,7 @@ enum Reason {
 fn go_away(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
     let (mut next, effects, (mut asleep, mut locked)) = match state.phase {
         Phase::Paused { .. } => return (*state, Vec::new()),
+        Phase::Quiet => (*state, Vec::new(), (false, false)),
         Phase::Away { asleep, locked } => (*state, Vec::new(), (asleep, locked)),
         Phase::OnBreak { .. } => {
             let (next, effects) = end_break(state, now, Outcome::Taken);
@@ -457,7 +506,7 @@ fn go_away(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
 fn come_back(state: &State, reason: Reason, now: Mono) -> (State, Vec<Effect>) {
     let mut next = *state;
     next.phase = match (state.phase, reason) {
-        (Phase::OnBreak { .. } | Phase::Paused { .. }, _) => state.phase,
+        (Phase::OnBreak { .. } | Phase::Paused { .. } | Phase::Quiet, _) => state.phase,
         (Phase::Away { locked: true, .. }, Reason::Sleep) => Phase::Away {
             asleep: false,
             locked: true,
