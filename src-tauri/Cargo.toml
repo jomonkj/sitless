@@ -18,3 +18,5 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 sitless-core = { path = "../crates/sitless-core" }
 tokio = { version = "1", features = ["time"] }
+tempfile = "3.27.0"
+jiff = "1.1.0"
