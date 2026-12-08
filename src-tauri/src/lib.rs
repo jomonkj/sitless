@@ -24,8 +24,8 @@ use sitless_core::data::{Day, DayStats};
 use sitless_core::settings::{ExerciseSetting, Settings};
 use sitless_core::update::{Check, UpdateEvent};
 use sitless_core::{
-    Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock, UserAction,
-    Wall, step, tick_events,
+    BreakKind, Clock, Config, Effect, Event, Now, Platform, SAFETY_LINE, State, SystemClock,
+    UserAction, WALKING_BREAK, Wall, step, tick_events,
 };
 use store::Store;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -52,10 +52,17 @@ struct ViewState {
     seconds_to_break: Option<u64>,
     break_seconds_left: Option<u64>,
     break_seconds_total: Option<u64>,
+    /// `"short"` or `"long"` during a break.
+    break_kind: Option<&'static str>,
     exercise: Option<ExerciseView>,
     /// Name of the exercise the next break will use, for the warning.
     next_exercise: String,
     paused: bool,
+    /// Outside active hours or days.
+    quiet: bool,
+    /// Short breaks before the long one; 0 when the next break is long,
+    /// `None` when long breaks are off.
+    breaks_until_long: Option<u32>,
     /// The break is due and waits for a meeting or full-screen app to
     /// leave the front.
     after_meeting: bool,
@@ -125,6 +132,28 @@ impl Engine {
         effects
     }
 
+    /// What a break of `kind` shows: the walking break for a long one,
+    /// exercise `index` of the user's list for a short one.
+    fn exercise(&self, kind: BreakKind, index: usize) -> Option<ExerciseView> {
+        let view = |name: &str, why: &str, steps: Vec<String>| ExerciseView {
+            name: name.to_string(),
+            why: why.to_string(),
+            steps,
+            safety: SAFETY_LINE,
+        };
+        match kind {
+            BreakKind::Long => Some(view(
+                WALKING_BREAK.name,
+                WALKING_BREAK.why,
+                WALKING_BREAK.steps.iter().map(|s| s.to_string()).collect(),
+            )),
+            BreakKind::Short => self
+                .exercises
+                .get(index)
+                .map(|e| view(&e.name, &e.why, e.steps.clone())),
+        }
+    }
+
     fn view(&self) -> ViewState {
         let now = self.clock.now();
         ViewState {
@@ -132,21 +161,21 @@ impl Engine {
             seconds_to_break: self.state.seconds_to_break(now),
             break_seconds_left: self.state.break_seconds_left(now),
             break_seconds_total: self.break_total,
+            break_kind: self.state.current_break_kind().map(|k| match k {
+                BreakKind::Short => "short",
+                BreakKind::Long => "long",
+            }),
             exercise: self
                 .state
-                .current_exercise()
-                .and_then(|i| self.exercises.get(i))
-                .map(|e| ExerciseView {
-                    name: e.name.clone(),
-                    why: e.why.clone(),
-                    steps: e.steps.clone(),
-                    safety: SAFETY_LINE,
-                }),
+                .current_break_kind()
+                .zip(self.state.current_exercise())
+                .and_then(|(kind, i)| self.exercise(kind, i)),
             next_exercise: self
-                .exercises
-                .get(self.state.next_exercise())
-                .map_or_else(String::new, |e| e.name.clone()),
+                .exercise(self.state.next_break_kind(), self.state.next_exercise())
+                .map_or_else(String::new, |e| e.name),
             paused: self.state.is_paused(),
+            quiet: self.state.is_quiet(),
+            breaks_until_long: self.state.breaks_until_long(),
             after_meeting: self.state.waiting_for_app(now),
             snooze_used: self.state.snooze_used(),
             skip_armed: self.state.skip_armed(),
@@ -244,12 +273,22 @@ fn today_label(stats: DayStats) -> String {
 struct Tray {
     icon: TrayIcon,
     status: MenuItem<tauri::Wry>,
+    long_break: MenuItem<tauri::Wry>,
     today: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
 }
 
-/// What the tray shows: title text, status line, pause item text.
-fn tray_labels(view: &ViewState) -> (String, String, &'static str) {
+/// What the tray shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TrayLabels {
+    title: String,
+    status: String,
+    /// When the next long break comes.
+    long_break: String,
+    pause: &'static str,
+}
+
+fn tray_labels(view: &ViewState) -> TrayLabels {
     let pause = if view.paused {
         "Resume reminders"
     } else {
@@ -258,6 +297,7 @@ fn tray_labels(view: &ViewState) -> (String, String, &'static str) {
     let (title, status) = match (view.paused, view.minutes_to_break) {
         _ if !view.started => ("Sitless".to_string(), "Not started yet".to_string()),
         (true, _) => ("Paused".to_string(), "Reminders paused".to_string()),
+        (false, _) if view.quiet => ("Off".to_string(), "Outside active hours".to_string()),
         (false, _) if view.after_meeting => (
             "After meeting".to_string(),
             "Break starts when you leave the meeting or full-screen app".to_string(),
@@ -265,17 +305,29 @@ fn tray_labels(view: &ViewState) -> (String, String, &'static str) {
         (false, Some(m)) => (m.to_string(), format!("Next break in {m} min")),
         (false, None) => ("Break".to_string(), "On a break".to_string()),
     };
-    (title, status, pause)
+    let long_break = match view.breaks_until_long {
+        None => "Long breaks off".to_string(),
+        Some(0) => "Next break is a long break".to_string(),
+        Some(1) => "Long break after 1 more break".to_string(),
+        Some(n) => format!("Long break after {n} more breaks"),
+    };
+    TrayLabels {
+        title,
+        status,
+        long_break,
+        pause,
+    }
 }
 
 impl Tray {
     fn show(&self, view: &ViewState) {
-        let (title, status, pause) = tray_labels(view);
+        let labels = tray_labels(view);
         // Title text shows on macOS and Linux; Windows only has the tooltip.
-        let _ = self.icon.set_title(Some(&title));
-        let _ = self.icon.set_tooltip(Some(&status));
-        let _ = self.status.set_text(&status);
-        let _ = self.pause.set_text(pause);
+        let _ = self.icon.set_title(Some(&labels.title));
+        let _ = self.icon.set_tooltip(Some(&labels.status));
+        let _ = self.status.set_text(&labels.status);
+        let _ = self.long_break.set_text(&labels.long_break);
+        let _ = self.pause.set_text(labels.pause);
     }
 
     fn show_today(&self, stats: DayStats) {
@@ -638,6 +690,8 @@ fn log_presence(event: &Event, engine: &Engine) {
     let at = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
     let countdown = if engine.state.is_stopped() {
         "countdown stopped".to_string()
+    } else if engine.state.is_quiet() {
+        "outside active hours".to_string()
     } else {
         match engine.view().minutes_to_break {
             Some(m) => format!("next break in {m} min"),
@@ -649,6 +703,7 @@ fn log_presence(event: &Event, engine: &Engine) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Next break in 30 min", false, None::<&str>)?;
+    let long_break = MenuItem::with_id(app, "long-break", "Long breaks off", false, None::<&str>)?;
     let take = MenuItem::with_id(
         app,
         "take",
@@ -689,6 +744,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
         app,
         &[
             &status,
+            &long_break,
             &today,
             &history,
             &separator,
@@ -718,6 +774,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<Tray> {
     Ok(Tray {
         icon,
         status,
+        long_break,
         today,
         pause,
     })
@@ -841,9 +898,12 @@ mod tests {
             seconds_to_break: minutes.map(|m| m * 60),
             break_seconds_left: None,
             break_seconds_total: None,
+            break_kind: None,
             exercise: None,
             next_exercise: "Stand and walk".into(),
             paused,
+            quiet: false,
+            breaks_until_long: None,
             after_meeting: false,
             snooze_used: false,
             skip_armed: false,
@@ -853,25 +913,50 @@ mod tests {
 
     #[test]
     fn tray_shows_paused_and_offers_resume() {
-        let (title, status, pause) = tray_labels(&view(None, true));
-        assert_eq!(title, "Paused");
-        assert_eq!(status, "Reminders paused");
-        assert_eq!(pause, "Resume reminders");
+        let labels = tray_labels(&view(None, true));
+        assert_eq!(labels.title, "Paused");
+        assert_eq!(labels.status, "Reminders paused");
+        assert_eq!(labels.pause, "Resume reminders");
     }
 
     #[test]
     fn tray_shows_minutes_and_offers_pause() {
-        let (title, status, pause) = tray_labels(&view(Some(12), false));
-        assert_eq!(title, "12");
-        assert_eq!(status, "Next break in 12 min");
-        assert_eq!(pause, "Pause for 1 hour");
+        let labels = tray_labels(&view(Some(12), false));
+        assert_eq!(labels.title, "12");
+        assert_eq!(labels.status, "Next break in 12 min");
+        assert_eq!(labels.pause, "Pause for 1 hour");
+    }
+
+    #[test]
+    fn tray_is_quiet_outside_active_hours() {
+        let labels = tray_labels(&ViewState {
+            quiet: true,
+            ..view(None, false)
+        });
+        assert_eq!(labels.title, "Off");
+        assert_eq!(labels.status, "Outside active hours");
+    }
+
+    #[test]
+    fn tray_shows_when_the_next_long_break_comes() {
+        let long = |n| {
+            tray_labels(&ViewState {
+                breaks_until_long: n,
+                ..view(Some(5), false)
+            })
+            .long_break
+        };
+        assert_eq!(long(None), "Long breaks off");
+        assert_eq!(long(Some(0)), "Next break is a long break");
+        assert_eq!(long(Some(1)), "Long break after 1 more break");
+        assert_eq!(long(Some(3)), "Long break after 3 more breaks");
     }
 
     #[test]
     fn tray_shows_after_meeting_while_a_due_break_waits() {
         let mut v = view(Some(0), false);
         v.after_meeting = true;
-        let (title, status, _) = tray_labels(&v);
+        let TrayLabels { title, status, .. } = tray_labels(&v);
         assert_eq!(title, "After meeting");
         assert_eq!(
             status,
@@ -882,7 +967,7 @@ mod tests {
     #[test]
     fn tray_says_not_started_before_the_first_run_ends() {
         let engine = Engine::new(&Settings::default(), false);
-        let (title, status, _) = tray_labels(&engine.view());
+        let TrayLabels { title, status, .. } = tray_labels(&engine.view());
         assert_eq!(title, "Sitless");
         assert_eq!(status, "Not started yet");
     }
@@ -904,6 +989,25 @@ mod tests {
         let shown = engine.view().exercise.expect("a break is on");
         assert_eq!(shown.name, "Back bend");
         assert_eq!(shown.steps, settings.exercises.list[1].steps);
+    }
+
+    #[test]
+    fn a_long_break_is_named_in_the_warning_and_on_the_pause_screen() {
+        let config = Config {
+            long_break: Some(sitless_core::LongBreak {
+                after: 0,
+                duration: Duration::from_secs(600),
+            }),
+            ..Config::default()
+        };
+        let mut engine = Engine::new(&Settings::default(), true);
+        engine.handle(Event::ConfigChanged(config));
+        assert_eq!(engine.view().next_exercise, "Walking break");
+        engine.handle(Event::User(UserAction::TakeBreakNow));
+        let view = engine.view();
+        assert_eq!(view.break_kind, Some("long"));
+        assert_eq!(view.exercise.map(|e| e.name).as_deref(), Some("Walking break"));
+        assert_eq!(view.break_seconds_total, Some(600));
     }
 
     #[test]

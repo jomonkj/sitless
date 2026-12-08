@@ -56,25 +56,32 @@ fn arb_exercises() -> impl Strategy<Value = Vec<ExerciseSetting>> {
 }
 
 fn arb_settings() -> impl Strategy<Value = Settings> {
-    (
-        (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>()),
-        any::<bool>(),
-        arb_apps(),
-        prop_oneof![Just(None), arb_exercises().prop_map(Some)],
-    )
-        .prop_map(|((sit, brk, idle, upd), wait, apps, exercises)| {
+    let breaks = (3u32..=18, 1u32..=10, 1u32..=10, any::<bool>());
+    let long = (any::<bool>(), 2u32..=8, 5u32..=20);
+    let hours = (0u32..24 * 60, 1u32..=24 * 60, any::<[bool; 7]>());
+    let exercises = prop_oneof![Just(None), arb_exercises().prop_map(Some)];
+    (breaks, long, hours, any::<bool>(), arb_apps(), exercises).prop_map(
+        |((sit, brk, idle, upd), (long_on, after, long_time), (a, b, days), wait, apps, exercises)| {
             let mut s = Settings::default();
             s.breaks.sitting_time = sit * 5;
             s.breaks.break_time = brk;
             s.breaks.idle_time = idle;
-            s.general.check_for_updates = upd;
+            s.breaks.long_breaks = long_on;
+            s.breaks.long_break_after = after;
+            s.breaks.long_break_time = long_time;
+            let (start, end) = if a < b { (a, b) } else { (b - 1, a + 1) };
+            s.active_hours.start_time = start;
+            s.active_hours.end_time = end;
+            s.active_hours.active_days = days;
             s.meetings.wait_during_fullscreen = wait;
             s.meetings.apps = apps;
             if let Some(list) = exercises {
                 s.exercises.list = list;
             }
+            s.general.check_for_updates = upd;
             s
-        })
+        },
+    )
 }
 
 /// A valid file with some bytes deleted, replaced or inserted: closer to

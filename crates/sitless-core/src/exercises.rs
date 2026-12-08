@@ -1,6 +1,8 @@
 //! The 8 built-in exercises. Text only, based on NHS back-pain guidance
 //! (see the README for the source). Breaks use them in turn.
 
+use crate::BreakKind;
+
 /// A gentle movement shown on the pause screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Exercise {
@@ -152,5 +154,27 @@ impl Default for Rotation {
     /// All the built-in exercises, on.
     fn default() -> Self {
         Self::new(&[true; BUILTIN_EXERCISES.len()]).expect("built-ins are on")
+    }
+}
+
+/// Shown on a long break instead of an exercise.
+pub const WALKING_BREAK: Exercise = Exercise {
+    name: "Walking break",
+    why: "A longer walk gives your back a real reset after a run of short breaks.",
+    steps: [
+        "Stand up and leave your desk.",
+        "Walk at an easy pace, inside or outside.",
+        "Come back when the timer ends.",
+    ],
+};
+
+/// What a break of `kind` shows: the walking break for a long one,
+/// `BUILTIN_EXERCISES[index]` for a short one (the first if out of range).
+pub fn exercise_for(kind: BreakKind, index: usize) -> &'static Exercise {
+    match kind {
+        BreakKind::Long => &WALKING_BREAK,
+        BreakKind::Short => BUILTIN_EXERCISES
+            .get(index)
+            .unwrap_or(&BUILTIN_EXERCISES[0]),
     }
 }
