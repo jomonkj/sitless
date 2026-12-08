@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions for Sitless windows",
   "windows": ["*"],
-  "permissions": ["core:default", "core:window:allow-close"]
+  "permissions": ["core:default", "core:window:allow-close", "core:webview:allow-set-webview-zoom"]
 }

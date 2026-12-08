@@ -127,6 +127,8 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
         WebviewUrl::App("index.html#/settings".into()),
     )
     .title("Sitless Settings")
+    // Cmd/Ctrl + and - zoom the page, for large text.
+    .zoom_hotkeys_enabled(true)
     .inner_size(880.0, 640.0)
     .min_inner_size(640.0, 480.0)
     .center()

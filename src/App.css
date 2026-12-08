@@ -1253,3 +1253,44 @@ body,
   background: #b91c1c;
   color: #ffffff;
 }
+
+/* Narrow window, or 200% zoom: the sections sit in a row above the
+   content, rows wrap, and the whole window scrolls. */
+@media (max-width: 639px) {
+  .settings {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .settings-body {
+    flex-direction: column;
+  }
+
+  .settings nav {
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-content {
+    overflow: visible;
+    padding: 8px 16px 24px;
+  }
+
+  .settings .row {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+
+  .settings .volume {
+    flex: 1 1 160px;
+  }
+
+  .settings .volume input {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+}
