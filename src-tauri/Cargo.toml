@@ -1,0 +1,63 @@
+[package]
+name = "sitless"
+description = "Sitless: a tray app that reminds you to stand up and move"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "sitless_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+# generate_context! emits serde_json for the plugins section of tauri.conf.json.
+serde_json = "1"
+sitless-core = { path = "../crates/sitless-core" }
+tokio = { version = "1", features = ["time"] }
+tempfile = "3.27.0"
+jiff = "1.1.0"
+notify-debouncer-full = "0.8.0"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Pure Rust: no libdbus, libXss or libwayland needed at build time.
+zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] }
+x11rb = { version = "0.13", features = ["screensaver"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSObject", "NSGeometry"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "objc2-core-foundation", "NSWorkspace", "NSRunningApplication", "NSApplication", "NSResponder", "NSWindow", "NSScreen", "NSGraphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString", "CFNumber", "CFArray", "CFDictionary", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGDirectDisplay", "CGGeometry", "CGError"] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc"] }

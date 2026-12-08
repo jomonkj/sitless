@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["src-tauri", "crates/sitless-core"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+# Profiles must live at the workspace root; member-crate profiles are ignored.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

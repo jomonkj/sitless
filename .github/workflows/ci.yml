@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "integration/**", "ticket/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt, llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,cargo-deny
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build UI (the Tauri crate embeds ../dist)
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: UI unit tests
+        run: bun run test
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Licences and advisories
+        run: cargo deny check
+
+      - name: Engine coverage
+        run: cargo llvm-cov -p sitless-core --fail-under-lines 90
+
+  a11y:
+    # axe-core, keyboard, reduced motion and 200% zoom on every window, in
+    # Chromium with Tauri calls mocked (e2e/a11y).
+    name: accessibility (axe-core, Playwright)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+
+      - name: Accessibility tests
+        run: bun run test:a11y
+
+  smoke:
+    # The whole app under WebDriver: it starts and the pause screen opens.
+    # macOS has no WKWebView driver, so this runs on Linux only.
+    name: smoke (ubuntu, WebDriver)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+            webkit2gtk-driver xvfb
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build the app (debug, no installers)
+        run: |
+          bun install --frozen-lockfile
+          bun tauri build --debug --no-bundle
+
+      - name: Smoke test
+        run: xvfb-run -a bun e2e/smoke.ts target/debug/sitless

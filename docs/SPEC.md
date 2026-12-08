@@ -22,7 +22,7 @@ Sitless is not medical advice. The first-run screen and the README say so and li
 | Snooze | 5 min, once per break. |
 | Skip | Needs a second click within the same break. |
 | Pause 1 hour | Menu item; ends on its own. |
-| Meetings | No break starts while a full-screen app, or an app from the list, is in front. Default list: Zoom, Microsoft Teams, Google Meet, FaceTime, Slack huddle. The break waits and starts when the user leaves that app. No camera or microphone access. |
+| Meetings | No break starts while a full-screen app, or an app from the list, is in front. Default list: Zoom, Microsoft Teams, Google Meet, FaceTime (Slack can be added). The break waits and starts when the user leaves that app. No camera or microphone access. |
 | Active hours | Start time, end time, active days. Quiet outside them. |
 | Exercises | 8 built-in, text steps only, from NHS back-pain guidance. Turn each on/off, edit, add own. At least 1 must stay on. |
 | Pain check-in | 0–10 at the first break of each day. Dismissible. |
