@@ -5,10 +5,12 @@
 //! [`FakeClock`].
 
 mod clock;
+mod platform;
 
 use std::time::Duration;
 
 pub use clock::{Clock, FakeClock, Mono, Now, SystemClock, Wall};
+pub use platform::{FakePlatform, Platform, SystemEvent, tick_events};
 
 /// Schedule settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
