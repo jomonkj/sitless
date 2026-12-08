@@ -8,6 +8,17 @@ export interface Settings {
     sitting_time: number;
     break_time: number;
     idle_time: number;
+    long_breaks: boolean;
+    /** Short breaks before a long one. */
+    long_break_after: number;
+    long_break_time: number;
+  };
+  /** Times are minutes after local midnight; "HH:MM" in config.toml. */
+  active_hours: {
+    start_time: number;
+    end_time: number;
+    /** Monday first. */
+    active_days: boolean[];
   };
   general: {
     check_for_updates: boolean;
@@ -38,6 +49,31 @@ export interface Limits {
 export const SITTING_TIME: Limits = { min: 15, max: 90, step: 5 };
 export const BREAK_TIME: Limits = { min: 1, max: 10, step: 1 };
 export const IDLE_TIME: Limits = { min: 1, max: 10, step: 1 };
+export const LONG_BREAK_AFTER: Limits = { min: 2, max: 8, step: 1 };
+export const LONG_BREAK_TIME: Limits = { min: 5, max: 20, step: 1 };
+
+const HOUR = 60;
+const DAY = 24 * HOUR;
+
+/** Active days, Monday first, as the Settings window labels them. */
+export const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** "HH:MM" for minutes after midnight. */
+export function formatTime(minutes: number): string {
+  const h = Math.floor(minutes / HOUR);
+  const m = minutes % HOUR;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/** Start time moves by an hour and stays at least an hour before `end`. */
+export function startTimeLimits(end: number): Limits {
+  return { min: 0, max: Math.min(end, DAY) - HOUR, step: HOUR };
+}
+
+/** End time moves by an hour and stays at least an hour after `start`. */
+export function endTimeLimits(start: number): Limits {
+  return { min: start + HOUR, max: DAY, step: HOUR };
+}
 
 export function stepValue(value: number, limits: Limits, direction: 1 | -1): number {
   const next = value + direction * limits.step;

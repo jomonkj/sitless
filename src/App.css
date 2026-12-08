@@ -757,6 +757,39 @@ body,
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
+/* A setting that belongs to the switch above it. */
+.settings .row.sub {
+  padding-left: 20px;
+}
+
+.settings .days {
+  gap: 10px;
+  border-bottom: 0;
+}
+
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings .day-chip {
+  width: 56px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--control-line);
+}
+
+.settings .day-chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
 .settings .note,
 .config-error {
   display: flex;

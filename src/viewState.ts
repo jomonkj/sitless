@@ -9,11 +9,17 @@ export interface ViewState {
   secondsToBreak: number | null;
   breakSecondsLeft: number | null;
   breakSecondsTotal: number | null;
+  /** Kind of the break in progress; null while sitting. */
+  breakKind: "short" | "long" | null;
   /** Exercise for the current break; null while sitting. */
   exercise: ExerciseView | null;
   /** Name of the exercise the next break will use. */
   nextExercise: string;
   paused: boolean;
+  /** Outside active hours or days. */
+  quiet: boolean;
+  /** Short breaks before the long one; 0 when the next is long, null when off. */
+  breaksUntilLong: number | null;
   /** This break was snoozed once already, so Snooze is spent. */
   snoozeUsed: boolean;
   /** Skip break was pressed once; the next press skips. */
