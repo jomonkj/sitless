@@ -22,3 +22,6 @@ rodio = { version = "0.23", default-features = false, features = ["playback", "h
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
+
+[dev-dependencies]
+serde_json = "1"
