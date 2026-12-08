@@ -49,7 +49,7 @@
 
 .first-run button:focus-visible,
 .fr-preset:focus-within {
-  outline: 2px solid #2dd4bf;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 

@@ -75,7 +75,7 @@ export default function FirstRunWindow() {
         <h1>Sit less. Move more. Feel the difference.</h1>
         <p className="fr-lead">Sitless tells you when to stand up and shows you a short, gentle movement for each break.</p>
       </header>
-      <div className="fr-body">
+      <main className="fr-body">
         <section className="fr-col" aria-labelledby="fr-before">
           <h2 id="fr-before">Before you start</h2>
           <p className="fr-disclaimer" role="note">
@@ -125,7 +125,7 @@ export default function FirstRunWindow() {
             </button>
           </div>
         </section>
-      </div>
+      </main>
       <footer className="fr-foot">
         <div className="fr-later" role="status" aria-live="polite">
           {done ?? (error || "You can change all of this later in Settings.")}

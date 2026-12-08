@@ -235,7 +235,8 @@ body,
   gap: 0.5rem;
 }
 
-.warning p {
+.warning p,
+.warning h1 {
   margin: 0;
 }
 
@@ -288,7 +289,7 @@ body,
 }
 
 .sheet button:focus-visible {
-  outline: 2px solid #2dd4bf;
+  outline: 2px solid var(--teal);
   outline-offset: 2px;
 }
 
@@ -598,8 +599,9 @@ body,
   color: inherit;
 }
 
-.settings button:focus-visible {
-  outline: 2px solid #2dd4bf;
+.settings button:focus-visible,
+.settings input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -955,7 +957,7 @@ body,
 }
 
 .settings .add-app input:focus-visible {
-  outline: 2px solid #2dd4bf;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1134,7 +1136,7 @@ body,
 }
 
 .settings .exercise-form input:focus-visible {
-  outline: 2px solid #2dd4bf;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1190,6 +1192,13 @@ body,
   color: #ffffff;
   font-weight: 600;
   font-size: 13px;
+}
+
+/* White on the light teal of the dark theme is 2:1; dark text is 10:1. */
+@media (prefers-color-scheme: dark) {
+  .settings .primary-small {
+    color: var(--surface);
+  }
 }
 
 .settings .link.recording {
